@@ -10,7 +10,6 @@ vllm serve tools/models/GLM-5.3-Flash-dummy-3layers-w8a8 \
     --max-num-seqs 1 \
     --max-num-batched-tokens 4096 \
     --gpu-memory-utilization 0.85 \
-    --enforce-eager \
     --limit-mm-per-prompt '{"image":1,"video":1}' \
     --attention-config '{"indexer_kv_dtype":"int8"}' \
     "$@"

@@ -6,5 +6,4 @@ vllm serve tools/models/GLM-5_2-W8A8-dummy-3layers \
     --max-num-seqs 1 \
     --max-num-batched-tokens 4096 \
     --gpu-memory-utilization 0.8 \
-    --enforce-eager \
     "$@"

@@ -1,0 +1,32 @@
+{
+  "mode": "dummy",
+  "requested_source": "/external/ai/models/LLM/Shanghai_AI_Laboratory/Sage-S2.1-Flash",
+  "official_source": "https://modelscope.cn/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash",
+  "source_config_sha256": "33e63ec7fe607658be712bd6dd3c16c6549960d8e7f0483d34b939881b55f943",
+  "output_config_sha256": "378cec1660536212e9f05474bd85eaaf9625a2842565d94384a897e77c1efe97",
+  "text_backbone_depth": [
+    45,
+    3
+  ],
+  "text_original_to_new": {
+    "0": 0,
+    "3": 1,
+    "44": 2
+  },
+  "mtp_original_to_new": {
+    "45": 3
+  },
+  "vision_depth": [
+    24,
+    1
+  ],
+  "vision_original_to_new": {
+    "0": 0
+  },
+  "first_k_dense_replace": [
+    3,
+    1
+  ],
+  "dtype": "bfloat16",
+  "quantization": null
+}

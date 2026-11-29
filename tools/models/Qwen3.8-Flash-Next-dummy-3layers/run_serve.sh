@@ -13,5 +13,4 @@ vllm serve tools/models/Qwen3.8-Flash-Next-dummy-3layers \
     --max-num-batched-tokens 4096 \
     --gpu-memory-utilization 0.8 \
     --no-enable-prefix-caching \
-    --enforce-eager \
     "$@"

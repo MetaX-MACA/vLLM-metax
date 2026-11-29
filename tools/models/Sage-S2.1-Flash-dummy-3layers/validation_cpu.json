@@ -1,0 +1,69 @@
+{
+  "runtime": {
+    "python": [
+      "3.12.11",
+      "/opt/conda/bin/python"
+    ],
+    "vllm": [
+      "0.34.0",
+      "/workspace/vllm/vllm"
+    ],
+    "vllm_metax": [
+      "0.34.0+g14d55e.d20261125",
+      "/workspace/vLLM-metax/vllm_metax/__init__.py"
+    ],
+    "transformers": [
+      "5.22.2",
+      "/opt/conda/lib/python3.12/site-packages/transformers/__init__.py"
+    ]
+  },
+  "checks": {
+    "source_config_diff_and_asset_hashes": "pass",
+    "normalized_hf_and_vllm_configs": {
+      "classes": [
+        "Glm5NextConfig",
+        "Glm5NextConfig"
+      ],
+      "layer_types": [
+        "linear_attention",
+        "indexed_attention",
+        "linear_attention"
+      ]
+    },
+    "tokenizers_and_chat_template": {
+      "classes": [
+        "Glm5Tokenizer",
+        "CachedGlm5Tokenizer"
+      ],
+      "example_token_count": 17
+    },
+    "generation_config_eos_ids": [
+      154820,
+      154827,
+      154829
+    ],
+    "processor": {
+      "class": "Glm5Processor",
+      "image_grid_thw": [
+        [
+          1,
+          8,
+          8
+        ]
+      ],
+      "video_grid_thw": [
+        [
+          1,
+          8,
+          8
+        ]
+      ]
+    },
+    "metax_lazy_model_registry": {
+      "Glm5NextForConditionalGeneration": "vllm_metax.models.glm5next:Glm5NextForConditionalGeneration",
+      "Glm5NextForCausalLM": "vllm_metax.models.glm5next:Glm5NextForCausalLM",
+      "Glm5NextMTPModel": "vllm_metax.models.glm5next:Glm5NextMTP"
+    }
+  },
+  "gpu_validation": "not run; all eight GPUs were in use"
+}

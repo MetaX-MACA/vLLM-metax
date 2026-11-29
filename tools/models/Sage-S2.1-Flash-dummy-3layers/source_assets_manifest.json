@@ -1,0 +1,65 @@
+[
+  {
+    "path": "chat_template.jinja",
+    "revision": "4fcc159822f26b1c69cd62352309f43183ff4de5",
+    "sha256": "66a4b6d9bc6ee2eb11fe62472ae237adc6f8428fad4857138dd9806bbac2740e",
+    "size": 10583,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=4fcc159822f26b1c69cd62352309f43183ff4de5&FilePath=chat_template.jinja"
+  },
+  {
+    "path": "config.json",
+    "revision": "4fcc159822f26b1c69cd62352309f43183ff4de5",
+    "sha256": "33e63ec7fe607658be712bd6dd3c16c6549960d8e7f0483d34b939881b55f943",
+    "size": 5939,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=4fcc159822f26b1c69cd62352309f43183ff4de5&FilePath=config.json"
+  },
+  {
+    "path": "deployment_guide.md",
+    "revision": "0126d934450c3411bb4341bb4c049def7882df62",
+    "sha256": "a7f12f4bf0af2234ede3a42025c3e2638229f1172cfff4a1ae2da8d0b2e3557d",
+    "size": 5478,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=0126d934450c3411bb4341bb4c049def7882df62&FilePath=deployment_guide.md"
+  },
+  {
+    "path": "generation_config.json",
+    "revision": "4fcc159822f26b1c69cd62352309f43183ff4de5",
+    "sha256": "230c30609ecbbb9e6583bedde8e7bdda0c6eb8fe5fad0eaeb3d1b293d751cb4f",
+    "size": 194,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=4fcc159822f26b1c69cd62352309f43183ff4de5&FilePath=generation_config.json"
+  },
+  {
+    "path": "processing_glm5.py",
+    "revision": "1d87ba23f4d873dd61fd5099a61343cedd61804a",
+    "sha256": "75fdd3c48996dd58d23350c89fe75f4c4a84d7f30ac94e4115714854fa629c3d",
+    "size": 8292,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=1d87ba23f4d873dd61fd5099a61343cedd61804a&FilePath=processing_glm5.py"
+  },
+  {
+    "path": "processor_config.json",
+    "revision": "c8757ab8366c56a05ec5c887b87a625c57291510",
+    "sha256": "69c45ce38a05be308e167b9ee9d5de05b35854c93ef707ea835f7875e47b7253",
+    "size": 983,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=c8757ab8366c56a05ec5c887b87a625c57291510&FilePath=processor_config.json"
+  },
+  {
+    "path": "tokenization_glm5.py",
+    "revision": "1d87ba23f4d873dd61fd5099a61343cedd61804a",
+    "sha256": "16125de6916864e430c48159b70fc498d9ef13082cd42df7a439a4e5296de23e",
+    "size": 20160,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=1d87ba23f4d873dd61fd5099a61343cedd61804a&FilePath=tokenization_glm5.py"
+  },
+  {
+    "path": "tokenizer.json",
+    "revision": "c8757ab8366c56a05ec5c887b87a625c57291510",
+    "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+    "size": 20217442,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=c8757ab8366c56a05ec5c887b87a625c57291510&FilePath=tokenizer.json"
+  },
+  {
+    "path": "tokenizer_config.json",
+    "revision": "2805bbfbe7a4f19ecb9c03f34c291d627d954333",
+    "sha256": "c1a7d3e22519a4d3975f6860bd020630e2e4cb4155e758b6c231ee77c0f0e73d",
+    "size": 891,
+    "url": "https://modelscope.cn/api/v1/models/Shanghai_AI_Laboratory/Sage-S2.1-Flash/repo?Revision=2805bbfbe7a4f19ecb9c03f34c291d627d954333&FilePath=tokenizer_config.json"
+  }
+]
