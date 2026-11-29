@@ -75,11 +75,23 @@ handles the same INT8 destinations, unscaled tuples and score rounding.
 - Compressed block tables, physical slot IDs and cache positions use stored
   pool units while main KV uses token units; expansion happens only at the
   documented attention boundary.
+- MACA kernel pages hold 64 stored states. With kpool 4 the indexer advertises
+  256 token positions per kernel page so hybrid KV block alignment selects
+  pages that match the native INT8 paged MQA kernel.
+- The flat BF16 sparse MLA prefill kernel can load KV row zero for masked
+  indices. The paged-cache path clears that reserved row before the call to
+  prevent masked loads from introducing NaNs into attention outputs.
 
 ## 6. Other execution contracts
 
 - Preserve KDA recurrent state, mHC post/pre fusion, multimodal tower
   projection, shared-expert routing, and MTP iteration behavior.
+- At a pipeline boundary, finish the last layer's deferred mHC post operation
+  and send the resulting `[tokens, hc_mult, hidden_size]` residual stream. The
+  receiver starts with standalone mHC pre. Non-mHC models and boundaries
+  before layer zero or after the final contraction send `[tokens, hidden_size]`.
+  Gather any sequence-parallel shards before PP transport so the next stage
+  can shard the complete token axis again.
 - MTP uses the same sparse top-k buffer contract and cache-position units.
 - Sequence/context-parallel exchange reserves transient rows before top-k
   exchange and uses `cache_interleave_size / index_kpool` for pool units.

@@ -1525,6 +1525,9 @@ class FlashMLASparseImpl(
                 kv_rows, block_stride_rows = flat_kv_row_view(
                     kv_c_and_k_pe_cache, attn_metadata.block_size
                 )
+                # NOTE(metax): Masked loads in flat BF16 FlashMLA can read row
+                # zero. Keep that reserved null KV row finite after warmup.
+                kv_rows[0].zero_()
                 prefill_indices, topk_length = triton_convert_req_index_to_global_index(
                     attn_metadata.req_id_per_token[num_decode_tokens:num_mqa_tokens],
                     attn_metadata.block_table,

@@ -57,19 +57,17 @@ def test_pp_balance_defers_excess_decodes_without_starvation():
 
 
 @pytest.mark.parametrize(
-    ("section", "attribute", "value"),
+    ("section", "attribute", "value", "expected"),
     [
-        ("parallel_config", "pipeline_parallel_size", 1),
-        ("parallel_config", "data_parallel_size", 2),
-        ("scheduler_config", "async_scheduling", True),
-        ("scheduler_config", "policy", "priority"),
-        (None, "speculative_config", object()),
-        (None, "use_v2_model_runner", False),
+        (None, "speculative_config", None, True),
+        ("parallel_config", "pipeline_parallel_size", 1, False),
+        ("parallel_config", "data_parallel_size", 2, False),
+        ("scheduler_config", "async_scheduling", True, False),
+        ("scheduler_config", "policy", "priority", False),
+        (None, "speculative_config", object(), False),
     ],
 )
-def test_pp_balance_scope_rejects_incompatible_configuration(
-    section, attribute, value
-):
+def test_pp_balance_scope(section, attribute, value, expected):
     config = SimpleNamespace(
         parallel_config=SimpleNamespace(
             pipeline_parallel_size=2,
@@ -80,10 +78,9 @@ def test_pp_balance_scope_rejects_incompatible_configuration(
             policy="fcfs",
         ),
         speculative_config=None,
-        use_v2_model_runner=True,
     )
     setattr(config if section is None else getattr(config, section), attribute, value)
-    assert not pp_batch_balance._supports_balancing(config)
+    assert pp_batch_balance._supports_balancing(config) is expected
 
 
 @pytest.mark.parametrize("sequence_parallel", [False, True])

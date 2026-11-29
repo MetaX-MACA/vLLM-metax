@@ -98,9 +98,8 @@ class Glm5NextIndexerCache(DeepseekV32IndexerCache):
 
     The indexer shares one block with the co-located MLA (a single
     ``MLAAttentionSpec`` / block_table), so ``block_size`` is the model-wide
-    ``cache_config.block_size``. DeepGEMM's paged-MQA kernel takes 32- or
-    64-state pages (only 64 on SM120), which ``Glm5NextIndexerBackend``
-    declares as its kernel block sizes.
+    ``cache_config.block_size``. ``MacaGlm5NextIndexerBackend`` declares
+    64 stored states per kernel page to match native paged MQA.
     """
 
     def __init__(

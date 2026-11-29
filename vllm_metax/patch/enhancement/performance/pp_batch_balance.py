@@ -7,7 +7,7 @@
 #     Preserve prefill budgets and in-flight bookkeeping; permit overdue decodes
 #     to exceed the target rather than starving them. Other modes delegate.
 #
-# Affected versions: vLLM 0.33.0 Scheduler.schedule RUNNING/WAITING allocation
+# Affected versions: vLLM 0.34.0 Scheduler.schedule RUNNING/WAITING allocation
 #     paths. No installed vLLM source files are modified.
 #
 # Remove at: Native PP balancing passes the MetaX correctness/throughput matrix
@@ -101,18 +101,17 @@ def _transform_schedule(tree):
         kind = None
         if {"req_index", "token_budget"} <= names and "running" in attrs:
             kind = "running"
-        if (
-            "token_budget" in names
-            and "peek_request" in loop_attrs
-            and "skip_request" in calls
-        ):
+        # The waiting loop checks its budgets inside the body in vLLM 0.34.
+        if "peek_request" in loop_attrs and "skip_request" in calls:
             kind = "waiting"
         if kind is not None:
             if kind in loops:
                 raise RuntimeError("PP balancing found ambiguous scheduling loops")
             loops[kind] = node
     if set(loops) != {"running", "waiting"}:
-        raise RuntimeError("PP balancing requires vLLM 0.33's two scheduling loops")
+        raise RuntimeError(
+            "PP balancing requires the running and waiting scheduling loops"
+        )
     edits = []
     for kind, loop in loops.items():
         allocations = [
@@ -205,7 +204,6 @@ def _supports_balancing(config):
         and config.scheduler_config.async_scheduling is False
         and config.scheduler_config.policy == "fcfs"
         and config.speculative_config is None
-        and config.use_v2_model_runner
     )
 
 

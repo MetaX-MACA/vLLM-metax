@@ -29,7 +29,6 @@ from vllm.transformers_utils.deepseek_v4_utils import get_compress_ratios
 from vllm.triton_utils import tl, triton
 from vllm_metax.utils.deep_gemm import (
     get_paged_mqa_logits_metadata,
-    get_paged_mqa_page_sizes,
     has_deep_gemm,
 )
 from vllm_metax.utils.deep_gemm import get_num_blocks_paged_mqa_logits_metadata
@@ -243,7 +242,8 @@ class MacaGlm5NextIndexerBackend(MacaDeepseekV32IndexerBackend):
             # Platform block-size selection: no spec yet, under the current config.
             model_config = get_current_vllm_config().model_config
             index_kpool = model_config.hf_text_config.index_kpool
-        return [index_kpool * n for n in get_paged_mqa_page_sizes()]
+        # NOTE(metax): Native paged MQA requires 64 stored states per kernel page.
+        return [index_kpool * 64]
 
 
 class MacaKpoolTailBackend(MacaDeepseekV32IndexerBackend):
