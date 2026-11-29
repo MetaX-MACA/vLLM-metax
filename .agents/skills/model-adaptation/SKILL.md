@@ -1,6 +1,6 @@
 ---
 name: model-adaptation
-description: Add new MetaX models or upgrade existing ones to an exact vLLM revision. Maintain complete local model implementations, model specs and import audits in standalone work and full upgrades.
+description: Add or upgrade MetaX models from the exact upstream vLLM implementation, adapting target behavior to current MACA capabilities.
 ---
 
 # Model Adaptation
@@ -9,26 +9,36 @@ Apply [common-sense](../common-sense/SKILL.md) for environment preparation, upst
 source adaptation, dependency ownership, evidence and recovery. Use a component run for
 standalone model work and reuse the coordinator's run during a full upgrade.
 
-## Establish the upstream baseline
+## Read and verify the model recipe
 
-- For a new model, confirm the exact target revision, checkpoint variants and upstream
-  implementations to port. Mark the prior implementation as inapplicable for a first port.
-- For an existing model, confirm its prior upstream base and exact target revision. Review
-  the relevant upstream commits and account for moved, split, removed and target-only
-  implementations, variants and dependencies. Start from the complete target implementation
-  and reapply the MetaX differences that are still needed.
+Use the model's [spec as its adaptation recipe](references/spec-guide.md). For an existing
+model, confirm the previous upstream commit and compare it with the current MetaX
+implementation. Read the full diff, including the draft or auxiliary variants, and explain
+every behavior difference. Use the recipe and source history to understand the conditions
+that led to each difference. Mark unexplained intent as unresolved.
+
+Confirm the exact new upstream commit and checkpoint variants. Review what changed from
+the previous upstream baseline, including config loading, dependencies, moved files and
+new or retired branches. Reassess each previous constraint against the new target and
+the installed MACA components.
+For a first port, start with the target commit and record discoveries in a new recipe.
 
 In a full upgrade, analyze each model's required framework interfaces, cache layouts and
 quantization contracts in the shared dependency plan before framework edits. Begin model
 edits after framework source adaptation is complete. Follow the
 [coordinator's phase and validation gates](../vllm-metax-upgrade/SKILL.md).
 
-## Keep the complete model implementation local
+## Copy the complete target implementation first
 
 Cover every requested registered model, backbone, draft/MTP/DSpark, multimodal branch
 and model-private attention, indexer, compressor, cache, projection, router and kernels.
 Standalone upstream-owned models can keep using vLLM registrations when their target
 configurations work on MACA. Apply the model ownership rules below to plugin-owned entries.
+
+Use the complete target source as the starting contents for each local model-owned file.
+Copy the main implementation and its draft, multimodal and private helper paths together
+so config and caller changes come from the same revision. Apply the changes required by
+the target's behavior and the verified MACA contracts, including newly introduced paths.
 
 For an implementation under `vllm/models/<family>/`, mirror the full model-owned
 directory into `vllm_metax/models/<family>/`. Keep the model entry, family-local
@@ -37,8 +47,8 @@ that need only import rewrites or have no MACA differences. Exclude non-NVIDIA v
 implementations such as `amd/`, `xpu/` and `cpu/`. Map `nvidia/` to `metax/` when present,
 using the NVIDIA implementation as the baseline for MACA changes. If the target has no
 `nvidia/`, adapt the relevant local model-owned modules and record that layout in the spec.
-Migrate prior local adaptations into the mirror and retire superseded vendor trees or
-wrappers after migrating their consumers.
+Adapt the mirrored implementation and retire superseded vendor trees or wrappers
+after migrating their consumers.
 
 Point registrations at the local model entries. Rewrite intra-family imports, lazy
 references, registry strings and dynamic module paths to the local mirror. For legacy
@@ -66,13 +76,11 @@ its side effects at the exact target commit. Scope each declaration to the local
 importing file, exact upstream symbol and its intended use. Record the rationale, applicable
 configurations and runtime obligations in the consuming [model spec](references/spec-guide.md#upstream-component-reuse).
 
-Run [audit_imports.py](scripts/audit_imports.py) from every registered model or variant's
-local entry and include its reachable helpers. `model-review` checks exact declared symbol
-imports against the selected upstream commit. Other concrete upstream model imports,
-including same-family `common/`, remain prohibited. Review public API boundaries, reused
-symbols and unresolved dynamic references in the audit artifact.
+Review concrete upstream imports from every registered model or variant's local entry and
+its reachable helpers, including aliases and dynamic references. The import auditor and
+its coordinator integration are described in the [recipe guide](references/spec-guide.md#tool-binding).
 
-## Maintain a spec for every model
+## Reconcile the final diff with the recipe
 
 Before model adaptation, create or update the model's own spec in its implementation
 directory. Use `SPEC.md` for a dedicated model directory, or `<model>.SPEC.md` beside a
@@ -81,18 +89,28 @@ spec but is not its canonical location. Follow [spec-guide.md](references/spec-g
 Keep it current with the final MACA implementation so the next adaptation can reproduce it.
 Keep run-specific audit data, status and validation artifacts outside the checkout.
 
+Compare the complete local result against the exact new upstream source. Account for all
+changed, added and omitted files, and connect each behavior difference to a recipe entry.
+Record the chosen implementation and rationale for previous differences and new target
+behavior. Review the source diff itself before treating the port as complete.
+
 For every model record exact target/prior identities, the CUDA-to-MACA difference
 matrix, the complete local mirror contents and vendor mapping, local dependency
 ownership and exact shared upstream imports, weight mapping and post-load transforms,
 execution paths, capability limits and workarounds.
 
-For DSv4 and other private-attention/indexer models, explicitly specify both upstream
+For models with private attention or indexer caches, explicitly specify both upstream
 and MetaX attention **and indexer** cache quantization, physical block byte layout,
 strides, scale representation/placement, packing, padding/alignment, block/token index
 units and the complete insert/compress/gather/read path. Include prefill/decode split,
 mixed batches, compression/SWA, MTP/DSpark and inverse RoPE/grouped projection contracts.
 
 ## Establish model contracts
+
+Apply [the shared capability adaptation rules](../common-sense/SKILL.md#adapt-new-upstream-capabilities)
+to target-only paths as well as existing MetaX paths. Trace how each new feature reaches
+the main model, draft, or other affected variant and use the selected MACA implementation
+in that path. Review shared dependencies with their owners.
 
 - Read the actual checkpoint variant's official config. Map backbone and draft/MTP
   layers separately; verify indexed arrays after platform/speculative rewrites.

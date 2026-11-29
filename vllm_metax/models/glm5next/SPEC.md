@@ -14,13 +14,19 @@
 
 | Contract | Upstream CUDA | MACA C500 | Local implementation |
 | --- | --- | --- | --- |
-| K-pool index cache | FP8/MXFP4 | INT8 128-byte row plus FP32 scale; BF16 tail | `metax/kpool_int8.py`, `metax/kpool_bf16.py` |
-| Sparse attention | CUDA sparse MLA | Local metadata and BF16/INT8 cache readers | `metax/sparse_indexer.py` |
-| KDA | NVIDIA kernels | Local KDA integration | `common/kda.py`, `metax/ops/third_party/kda` |
-| mHC | CUDA fused path | Local TileLang/framework path | shared mHC kernels |
+| K-pool index cache | `common/attention.py::Indexer` configures CUDA quantized rows | Resolve INT8 as the MACA default and permit BF16 or device-supported FP8. Bind the matching cache backend and tail writers | `common/attention.py::Indexer`, `Glm5NextIndexerCache`, `Glm5NextTailCache`, `metax/kpool_int8.py`, `metax/kpool_bf16.py` |
+| Sparse selection | `nvidia/sparse_indexer.py::sparse_attn_indexer_kpool` allocates CUDA workspaces and logits | Size workspaces by dtype and dispatch the matching MetaX MLA metadata, cache gather and logits paths | `common/sparse_indexer.py::_gather_workspace_shapes`, `metax/sparse_indexer.py::sparse_attn_indexer_kpool`, `MacaSparseAttnIndexerKpool.forward_oot` |
+| Projection quantization and scales | `common/attention.py::Glm5NextMLAAttention` and `common/model.py::_try_load_fp8_attn_proj` handle FP8 projections with special loading | Enable static symmetric channelwise INT8 weights and dynamic symmetric tokenwise INT8 activations for W8A8. Pass INT8 destination weights and their scales to the regular quantized loader | `common/attention.py::_is_dynamic_channelwise_int8_w8a8`, `common/model.py::_try_load_fp8_attn_proj` |
+| Prefill and decode logits | `nvidia/sparse_indexer.py` chooses CUDA logits variants | Unwrap unscaled prefill query tuples, reject scaled MXFP4 tuples on this backend, and round requested BF16 logits before passing FP32 to MetaX top-k | `metax/utils.py::_mqa_logits_by_dtype`, `_paged_mqa_logits_by_dtype` |
+| KDA | `common/kda.py` selects vendor recurrent and prefill kernels | Import local NVIDIA-derived KDA and use guarded MACA Triton prefill | `common/kda.py::Glm5NextLinearAttention`, `metax/ops/third_party/kda/` |
+| mHC | `common/model.py::Glm5NextDecoderLayer` selects CUDA fused paths | Resolve mHC via the local TileLang kernels and use the MetaX DeepGEMM capability check | `common/model.py::Glm5NextDecoderLayer.__init__` |
 
 The target top-k width contract remains `round_up(index_topk + index_kpool -
 1, 128)`. The incomplete trailing pool is mandatory.
+
+Trace dtype from query rotation through compression, cache writes, gathers and
+top-k together. Drop the local loader and logits adjustments when the target
+handles the same INT8 destinations, unscaled tuples and score rounding.
 
 ## 3. Local model dependencies
 
@@ -31,17 +37,17 @@ The target top-k width contract remains `round_up(index_topk + index_kpool -
   and sparse-indexer implementation. The NVIDIA-derived K-pool/KDA and model
   implementation is under local `metax/`.
 - The model uses local GLM4.1V vision and local DeepSeek MoE/draft helpers.
+  `common/attention.py` uses the local DeepSeek fused QKV-A projection and the
+  shared MetaX MLA backends. `common/mtp.py` uses the local DeepSeek MTP shared
+  head and MoE implementation. `common/multimodal.py` uses the local GLM4.1V
+  processor and vision selection helpers.
 
 ## 4. Weights and compute
 
-- Sample `GLM-5.3-Flash-dummy-3layers-w8a8` has three text layers, hidden size
-  4096, 64 Q/KV heads, QK/V dimensions 256, 288 routed experts, eight active
-  experts, one shared expert, `index_topk=2048`, and `index_kpool=4`.
-- Runtime activation/weight quantization is compressed-tensors W8A8.
+- The W8A8 checkpoint path uses compressed-tensors static channelwise weights
+  and dynamic tokenwise activations.
 - Preserve fused routing, shared experts, KDA convolution/state mappings,
   multimodal projection, checkpoint names, and post-load repacking.
-- The weight loader preserves checkpoint INT8 scales when an attention
-  projection stores INT8 weights.
 - Use BF16/INT8 on C500. An FP8/FP4 branch requires a matching kernel
   and support for its cache and activation formats.
 
@@ -53,9 +59,10 @@ The target top-k width contract remains `round_up(index_topk + index_kpool -
 - A pool is `index_kpool` consecutive token keys. The INT8 path applies
   Hadamard-128 rotation, materializes BF16, then uses symmetric INT8
   round-half-away-from-zero.
-- Local top-k consumes FP32. When BF16 logits are requested, scores
-  are rounded to BF16 before conversion to the native top-k input. Scaled
-  MXFP4 indexer queries require a separate FP8/FP4 backend.
+- The BF16 query path applies the same normalized Hadamard-128 basis as the
+  pooled keys without an attached scale. Dtype checks for real BF16 and INT8
+  caches run after profiling has allocated typed workspaces, because profiling
+  initially sees a BF16 placeholder.
 - The incomplete tail is stored in a BF16 cache
   `[num_blocks, 2, ring_size, 128]`, with keys and gate scores in separate
   planes. The ring holds at least one pool plus the speculative tokens,
@@ -88,8 +95,7 @@ Allocate the tail ring from the pool size and speculative width. Pass the same
 ring size to the BF16 and INT8 writers. Use logical position modulo ring size
 for physical history lookup and modulo pool size for compression. In graph
 decode put padded tokens in a disposable request row. In ShardQ prefill gather
-Q, scales, weights and positions with the same token indices. Round BF16
-logits at the score stage, then convert to FP32 for MACA top-k.
+Q, scales, weights and positions with the same token indices.
 
 Reuse loaded INT8 weights and preserve their checkpoint scales. Build/refill
 the FP32 head-gate derived tensor after loading before the indexer consumes

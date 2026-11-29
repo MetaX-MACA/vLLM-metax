@@ -8,11 +8,12 @@
   `62d4bc3c7e33b1b6c906e233e6af2d3506c482ca`.
 - Prior base: vLLM `v0.33.0`,
   `4ba787ec9959e566d3b587a796dff07673324da5`.
-- Local entries: `__init__.py`, `metax/model.py`, `metax/mtp.py`,
-  `metax/dspark.py`, `metax/flashmla.py`, `metax/gate_linear.py`.
-- The complete target `vllm/models/deepseek_v4/` model tree is mirrored locally.
-  The upstream AMD/XPU/CPU implementations are removed and the complete
-  `nvidia/` tree is renamed to local `metax/`.
+- Copy `vllm/models/deepseek_v4/` into `vllm_metax/models/deepseek_v4/`,
+  keeping shared files and mapping `nvidia/` to `metax/`. Exclude the AMD,
+  XPU and CPU implementations.
+- The package exports `DeepseekV4ForCausalLM` from `metax/model.py`,
+  `DeepSeekV4MTP` from `metax/mtp.py` and `DSparkDeepseekV4ForCausalLM`
+  from `metax/dspark.py` for the three plugin registrations.
 
 ## 2. Difference matrix
 
@@ -24,6 +25,8 @@
 | Sparse MLA | CUDA FlashMLA | MetaX FlashMLA wrapper and Triton gathering | `metax/flashmla.py` |
 | Router GEMM | Target CUTLASS/CuteDSL tiers | FP32 `_C` router kernel plus `torch.mm` epilogue | `metax/gate_linear.py` |
 | MegaMoE | SM100 DeepGEMM | Ordinary MoE only; unsupported MegaMoE rejects | `metax/model.py` |
+| Decode indices | Request and block-table lookup | Clamp masked addresses before forming pointers and pack the valid slots | `common/ops/cache_utils.py:ComputeGlobalTopkIndicesAndLensKernel` |
+| Decode heads | FlashMLA query preparation | Zero-pad to 64 or 128 local query heads | `metax/flashmla.py:MacaDeepseekV4FlashMLAAttention` |
 
 Enable the packed FP8/FP4 implementations only with a chip and kernel
 provider that support the exact cache record and arithmetic.
@@ -33,13 +36,14 @@ provider that support the exact cache record and arithmetic.
 - Local `common/` is the complete non-vendor target mirror, including RoPE,
   partial-state storage, EPLB, multimodal preprocessing, sparse-MLA metadata,
   and common ops. MACA-only extensions live in `common/ops/*_metax` helpers.
-- The complete NVIDIA model, MTP, DSpark, compressor, attention and helper
-  implementations are under local `metax/`; they are adapted in place rather
-  than imported from upstream.
+- Main, MTP and DSpark are under `metax/`. Attention and compressor retain the
+  model-root paths. `metax/compressor_base.py` owns the local compressor state
+  and `sparse_mla_metax.py` provides the local sparse MLA backend.
 - Public framework APIs under `vllm.model_executor.models.{utils,interfaces,
   registry,config,adapters}` and `vllm.models.common` remain upstream.
-- Bind the registered entries in `deepseek_v4/__init__.py` to this local
-  family, including the vision implementation and each configured drafter.
+- Bind each plugin registration to its local package export. Retain the
+  model-local vision helpers used by V4.1. The V4 draft imports use local
+  `qwen3_dspark`, `deepseek_mtp` and `deepseek_v2` helpers.
 
 ## 4. Weights and compute
 
@@ -51,7 +55,13 @@ provider that support the exact cache record and arithmetic.
   BF16/INT8; checkpoint storage does not imply FP8 or FP4 compute support.
 - DSpark maps checkpoint `mtp.<i>` quantization prefixes to draft
   layers at `num_hidden_layers + i` and maps `mtp.0.main_proj`
-  separately, before constructing quantized projections.
+  separately, before constructing quantized projections. Preserve the
+  `VLLM_METAX_USE_QUANT_MAIN_PROJ` gate on `main_proj` and the quantization
+  config passed to the separate `context_wkv_proj`.
+- Pass the `e_proj` and `h_proj` prefixes to the MTP quant selector. Slice
+  checkpoint `attn_sink` on the TP head range before copying to the actual
+  part of the padded parameter in the main, MTP and DSpark loaders. Keep draft
+  expert finalization after weight loading.
 - Preserve fused WQ-A/WKV projections, grouped `wo_a`, sharded `wo_b`, EPLB
   logical-to-physical maps, shared experts, indexed layer arrays, and TP/PP/
   EP/DCP collective ownership. Grouped inverse RoPE and output projection run
@@ -69,11 +79,10 @@ scales covering 64 values each and a padding byte. The page stride may add
 padding to a multiple of 576. The reader computes the data and scale offsets
 from the physical page and stored-state ordinal.
 
-The upstream indexer stores 128 FP8 key values with one FP32 scale in a
-132-byte row, or 64 packed MXFP4 bytes with four UE8M0 scales in a 68-byte
-row. The indexer cache spec declares the compressed state ratio. Its CUDA
-backend and the main cache dtype determine page alignment. On MACA the
-132-byte row holds INT8 key values and an FP32 scale.
+The upstream indexer stores 128 FP8 key values with one FP32 scale or four
+UE8M0 scales on the MX logits path. Its MXFP4 states have 64 packed value bytes
+and four UE8M0 scales. The indexer cache spec declares the compressed state
+ratio. Its CUDA backend and the main cache dtype determine page alignment.
 
 ### MACA main/SWA BF16 cache
 
@@ -88,7 +97,10 @@ backend and the main cache dtype determine page alignment. On MACA the
 
 ### Lightning-indexer INT8 cache
 
-- Pooled row width is 132 bytes: 128 INT8 values followed by one FP32 scale.
+- The logical width is 132 bytes per stored state. The INT8 writer in
+  `common/ops/fused_compress_quant_cache_metax/int8.py` places all value rows
+  before all scales. For `n` stored states and state `i`, the value offset
+  is `128 * i` and the FP32 scale offset is `128 * n + 4 * i`.
 - The scale covers all 128 values. The packed cache is `uint8`, shape
   `[num_blocks, block_size / compress_ratio, 132]`; block size is in stored
   states, while slot and gather indices are also stored-state units.
@@ -115,20 +127,32 @@ physical block and logical slot units. Top-k/gather workspace width is
 - Sequence-parallel gathers and reductions preserve the target order: MoE may
   consume local tokens and return local outputs; callers perform any required
   final gather or reduction exactly once.
+- For opt-in source-packed W8A8 MoE, the shared `packed_moe_adapter.py` sets
+  `_metax_source_packed_norm`. Keep the FFN input unnormalized at the mHC
+  boundary and let the paired RMSNorm and INT8 packing path own normalization.
+  The default path keeps normalization fused in mHC.
+- Keep the `maca_fused_inv_rope_fp8_quant_kernel` name for the local CustomOp
+  so its schema can coexist with upstream imports. Revisit the distinct
+  name when activation guarantees a single schema registration.
 
 ## 7. MACA porting recipe
 
 Use the target attention wrapper to configure `DeepseekV4GroupedWoA`. Keep
-the group count per TP shard and call `grouped_forward` before flattening into
-`WoB`. The C500 path keeps the inverse RoPE output in BF16 and performs grouped
-projection without the FP8 einsum. Keep the FP8 route gated. In particular,
-LoRA requires the BF16 `WoA` input and therefore disallows fused RopeQuant.
+the group count per TP shard. The non-BF16 weight path calls `grouped_forward`
+before flattening into `WoB`. The C500 BF16 path calls
+`metax/ops/o_proj_metax.py:deep_gemm_bf16_o_proj` and keeps the inverse RoPE
+output in BF16. That grouped einsum reads `wo_a.weight` directly, so exclude
+`wo_a` from adapter targets until the local BF16 path applies its deltas.
+Keep the FP8 path hardware-gated and keep fused RopeQuant disabled with LoRA.
 
-Keep the compressor wkv/wgate linear merged and emit FP32 state via
-`DeepseekV4CompressorKVScoreLinear`. Feed explicit token positions and allocator
-block spans through the SWA and compressed cache paths. Short contexts must
-have valid top-k rows even when all keys fit. Match inverse RoPE head packing
-and output strides before replacing a backend.
+Keep wkv/wgate merged and emit FP32 state via
+`DeepseekV4CompressorKVScoreLinear`. Use the local fused Triton stores on MACA
+and preserve the guard around CPU metadata checks during FULL graph capture.
+Feed explicit token positions and allocator block spans through the SWA and
+compressed cache paths. Short contexts must have valid top-k rows even when
+all keys fit. Clamp addresses before masked loads and keep invalid slots `-1`,
+with length zero on padded tokens. Verify inverse RoPE head packing and output
+strides before replacing a backend.
 
 Use the local qwen3_dspark helpers. Compute draft logits with `skip_gather=True`
 for each TP rank and let the target `DraftLogitsCache` row mapping select the

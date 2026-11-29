@@ -1,9 +1,38 @@
-# Per-model upstream and MACA difference spec
+# Per-model MACA adaptation recipe
 
 Every maintained model has its own spec in its model implementation directory. Keep
 model specs beside code and link them from the upgrade task. A dedicated directory uses
 `SPEC.md`; a flat model file uses `<model>.SPEC.md`. Identify each model and draft variant
 covered; independently maintained models need their own document.
+Start from the [plugin model registry](../../../../vllm_metax/models/__init__.py) to
+find active implementations. A recipe can cover multiple registrations and variants
+that share a source tree when it names each of them and explains their different paths.
+
+The recipe records the current implementation and the reasoning that led to it. Use
+that evidence to decide how to implement the next target. Keep shared adaptation rules
+in the skill and model-specific facts in the recipe. Check three comparisons in order:
+
+1. Previous upstream implementation to current MetaX implementation, to recover and
+   verify the full set of existing differences and their reasons.
+2. Previous upstream implementation to the new upstream target, to decide which MACA
+   requirements remain and which new target capabilities to adapt.
+3. New upstream target to the final MetaX implementation, to ensure every remaining
+   difference is understood and recorded for the next port.
+
+State the exact upstream commit and source path, local file and symbol, target behavior,
+required MACA behavior and rationale for each difference. Include the variants and
+conditions that exercise it, dependencies outside the model, reproduction steps and
+the condition that would let a future port drop it. Group mechanical differences such as
+import rewrites and vendor paths separately. Record incidental differences with unresolved
+intent in the external review. Matching upstream behavior belongs in the recipe when it
+is a prerequisite for a local adaptation or a fallback.
+
+When the target adds a capability, follow the
+[shared capability adaptation rules](../../common-sense/SKILL.md#adapt-new-upstream-capabilities).
+Record the expected behavior, chosen path, applicable variants and any durable capability
+limit in the recipe. Capture the options evaluated, configurations checked and current
+verification results in the external run. Keep implementation feasibility and runtime
+verification distinct.
 
 Write the recipe that an engineer can apply to the next upstream revision.
 Name the target upstream files and symbols, then describe the local replacements in
@@ -11,9 +40,9 @@ execution order. Include the reason, conditions and removal criteria for local w
 
 1. **Identity and scope:** registered architectures, checkpoint variant, target/prior
    upstream revision and files, MetaX implementation files, retained features.
-2. **Difference matrix:** upstream CUDA contract, MACA contract, reason, exact local
-   implementation and eventual removal condition. Include deliberate no-difference
-   decisions where they determine a shared contract.
+2. **Difference matrix:** upstream contract, exact local implementation and MACA reason,
+   trigger, dependencies and removal condition for every change needed by the port.
+   Record dropped upstream-obsolete workarounds with their reason.
 3. **Local model dependencies:** the complete `vllm.models.<model>` directory mirrored
    into `vllm_metax.models.<model>` after excluding non-NVIDIA vendor/platform
    implementations, the local `nvidia/ -> metax/` mapping, rewritten
@@ -37,13 +66,14 @@ execution order. Include the reason, conditions and removal criteria for local w
    layout details explicitly and name the source to inspect.
 
 Put approval records, audit hashes and results, task state and validation logs in the
-external upgrade run. Publish the final file-by-file review outside the source tree.
+external upgrade run. Record the reviewed MetaX commit or snapshot with the file-by-file
+review outside the source tree.
 
-For DSv4 cache specs, include attention and indexer quantization independently,
-compressed/SWA cache partitioning, C4/C128 behavior where used, page padding/alignment,
-scale placement and index conversion. A shared dtype name or logical tensor shape is
-not a physical-layout specification. Keep lengthy design explanations here; code retains
-upstream comments/spacing with concise MACA difference notes.
+For models with multiple cache modes, specify attention and indexer quantization
+independently. Include cache partitioning, compression factors by execution path, page
+padding and alignment, scale placement and index conversion where applicable. Record
+the physical layout even when paths share a dtype or logical tensor shape. Put lengthy
+design explanations in the recipe and use concise MACA difference notes in code.
 
 ## Upstream component reuse
 
@@ -103,7 +133,7 @@ closure or upstream revision changes.
 
 ## Tool binding
 
-Include the spec in its source task's files. Before local source checks run, use
+For coordinated runs, link the recipe and its checks to the source task. Use
 `model-review --id TASK --entry vllm_metax/models/.../model.py --spec .../SPEC.md`.
 Repeat entries for all registered variants and specs for each model owned by the task.
 The tool checks reuse declarations against the selected vLLM checkout and records matched

@@ -34,14 +34,14 @@ Fresh unchanged facts retain the existing plan verification across specialists/r
 ## Upstream-first source adaptation
 
 Use the exact confirmed target implementation, following the corresponding CUDA path
-and base framework API. Understand the previous MetaX changes and their MACA reasons,
-then reapply only necessary changes onto the new upstream code. Inspect the complete
-touched module, not just changed symbols or an old adaptation diff.
+and base framework API. Use previous MetaX changes to understand platform requirements,
+then derive the adaptation from the target behavior and current MACA capabilities.
+Inspect the complete touched module, including unchanged sections and their callers.
 
 - Preserve upstream module/function organization, names, signatures, decorators,
   control flow, code style, **blank lines and comments** wherever the MACA adaptation
   does not require a change. Do not refactor, reorder, extract helpers or reformat the
-  upstream implementation. Prefer small additions or removal of an inapplicable feature.
+  upstream implementation. Keep required changes at the narrowest implementation boundary.
 - Preserve explanatory upstream comments. Add concise nearby `NOTE(metax):` reasons
   for necessary differences; avoid redundant commentary or large new explanations in
   code. Put substantial design differences in the model spec or durable review record.
@@ -50,6 +50,25 @@ touched module, not just changed symbols or an old adaptation diff.
 - Inspect every relevant upstream commit across the known upgrade range, including its
   other changed production files and direct consumers. Record moved, local-only,
   target-only, unchanged and removed units; a final tree diff alone misses semantics.
+
+## Adapt new upstream capabilities
+
+For each new or changed capability in scope, trace its caller, configuration, dispatch
+and expected result. Identify the behavior MACA needs to preserve and which device
+primitives, data layouts or execution assumptions the upstream implementation uses.
+
+- Check the actual MACA APIs and components. Reuse a compatible implementation or
+  portable framework path where available. Adapt argument, layout or dispatch differences
+  at the relevant interface. Put cross-model behavior with its shared framework owner.
+- Where a needed primitive is missing, try a feasible port or composition of available
+  operations. For an optimization, use an equivalent execution path where the upstream
+  contract allows it. Preserve requested behavior, including explicit settings. Record
+  functional coverage and optimization coverage separately.
+- Verify results and dispatch with the smallest representative component check and the
+  normal entry point at the applicable validation phase. Tie a confirmed incompatibility
+  to the affected configuration, concrete capability limit, approaches evaluated and
+  condition for revisiting it. Record incomplete evidence as unverified. A CUDA-specific
+  implementation calls for examining alternatives before judging MACA support.
 
 ## Upstream API changes take precedence
 

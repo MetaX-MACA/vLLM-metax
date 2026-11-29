@@ -1,50 +1,48 @@
-# CosyVoice2
+# CosyVoice2 MACA adaptation recipe
 
 ## 1. Identity and scope
 
 - Registered architecture: `CosyVoice2ForCausalLM`.
-- Target vLLM `v0.34.0`,
-  `62d4bc3c7e33b1b6c906e233e6af2d3506c482ca`; prior vLLM `v0.33.0` (
-  `4ba787ec9959e566d3b587a796dff07673324da5`).
-- Complete causal/speech implementation is local in `cosyvoice2.py`.
+- Target vLLM `v0.34.0`, `62d4bc3c7e33b1b6c906e233e6af2d3506c482ca`;
+  prior vLLM `v0.33.0`, `4ba787ec9959e566d3b587a796dff07673324da5`.
+- The target provides `vllm/model_executor/models/qwen2.py::Qwen2Model`.
+  The speech-token wrapper and its registration are supplied by MetaX.
 
 ## 2. Difference matrix
 
-| Contract | Upstream CUDA | MACA C500 | Local implementation |
-| --- | --- | --- | --- |
-| Qwen decoder layers | Upstream concrete layer stack | Local copied Qwen layer API | `vllm_metax/models/qwen2.py` |
-| Speech projection/head | Target CUDA dtype/projection | Local BF16 execution | `cosyvoice2.py` |
+| Contract | Upstream Qwen2 baseline | Local implementation and reason |
+| --- | --- | --- |
+| Backbone and config | `Qwen2Model` provides the decoder and HF weight mapper | [CosyVoice2ForCausalLM](cosyvoice2.py) reads `hf_config.get_text_config()` and instantiates the [local Qwen2 decoder](qwen2.py) with the `model` prefix. Keep the packed QKV and gate/up mappings and the checkpoint prefixes. |
+| Speech-token head | Qwen2's causal LM uses its text output contract | CosyVoice2 defaults `use_bias` to true and rejects tied embeddings with a biased head. The last PP rank owns the tied embedding or an untied `ParallelLMHead`; earlier ranks receive `PPMissingLayer`. |
+| Logits and weights | Shared logits processor and loader conventions | `compute_logits` passes the head bias to `LogitsProcessor`. `load_weights` skips `lm_head.` only for tied embeddings so untied checkpoints load their own head. |
 
 ## 3. Local model dependencies
 
-- Construct the decoder from the local `qwen2.py` implementation and use
-  the shared framework interfaces for the LM head and pipeline boundary.
+- The wrapper delegates embeddings, forward and intermediate tensors to the local
+  Qwen2 decoder. Keep the shared framework LM head, logits processor, loader and PP
+  APIs, and pass the configured quantization method through to the backbone and head.
 
 ## 4. Weights and compute
 
-- Preserve target Qwen parameter names, speech projection/head ownership,
-  dtype, and checkpoint mapping.
-- The C500 speech-token decoder uses BF16 compute.
+- Preserve checkpoint names, the head bias and the untied head's own weights.
+  Exercise the speech-token path with the selected MACA backend and checkpoint dtype.
 
 ## 5. Attention and cache
 
-- Text self-attention uses the standard framework KV cache with model-derived
-  head count/head size and runtime block size.
-- Speech projections do not create a second attention cache. Cache insertion
-  and reads use the same token slot IDs as the decoder.
-- No custom MTP, DSpark, compressed or SWA cache is created by this model.
+- Attention and cache layout follow the local Qwen2 decoder and checkpoint. The
+  speech-token head adds no attention state.
 
 ## 6. Other execution contracts
 
-- Preserve embedding, normalization, MLP, speech feature projection, and
-  output-head ownership.
-- The model generates speech tokens and uses the local Qwen2 text decoder.
+- The entry accepts token IDs or input embeddings and exposes decoder states and
+  speech-token logits. Audio preprocessing and waveform synthesis are outside it.
 
 ## 7. MACA porting recipe
 
-Use the target legacy CosyVoice2 model as the baseline and replace its concrete
-`Qwen2Model` import with the local `qwen2.py` mirror. Keep the shared loader,
-tensor-parallel LM head and logits processor imports from vLLM. Preserve the
-speech-token vocabulary and the decoder-to-head path. Adapt attention in the
-local Qwen2 implementation through MACA backends, without inserting a separate
-speech attention or cache operator.
+Use the target Qwen2 decoder as the baseline for `qwen2.py` and adapt attention at
+its MACA backend. Keep the local wrapper's speech vocabulary, PP handoff, and
+decoder-to-head path. If upstream adds a CosyVoice2 model, compare its checkpoint,
+head and logits contracts before switching the wrapper baseline.
+
+When checking the head path, cover untied biased and tied unbiased checkpoints, PP
+head ownership and the speech-token logits produced by each form.
