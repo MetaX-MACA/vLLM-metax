@@ -37,6 +37,10 @@ def _attn_backends():
 ########### platform plugin ###########
 def register():
     """Register the METAX platform."""
+    # Run before importing platform.py and its device-discovery dependencies.
+    from ._maca_device_order import maybe_configure_maca_devices
+
+    maybe_configure_maca_devices()
     return "vllm_metax.platform.MacaPlatform"
 
 

@@ -305,6 +305,9 @@ class MacaPlatformBase(Platform):
 
     @classmethod
     def check_and_update_config(cls, vllm_config: "VllmConfig") -> None:
+        from vllm_metax._maca_device_order import validate_maca_device_order
+
+        validate_maca_device_order(vllm_config.parallel_config)
         # Config Override
         parallel_config = vllm_config.parallel_config
         compilation_config = vllm_config.compilation_config
