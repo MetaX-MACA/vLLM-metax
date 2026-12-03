@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     VERBOSE: bool = False
     USE_PRECOMPILED_KERNEL: bool = True
     VLLM_METAX_OPTIMIZED_DP_ALL2ALL: bool = True
+    VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM: bool = False
     MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE: bool = True
     USE_VLLM_TRITON_EXPERT: bool = False
     VLLM_METAX_ENABLE_FA_SPLIT_FORWARD: bool = True
@@ -62,6 +63,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
         int(os.environ.get("USE_PRECOMPILED_KERNEL", "1"))
     ),
     # ================== Runtime Env Vars ==================
+    # Opt in to the exact C500 eager Gemma RMSNorm kernel.
+    "VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM": lambda: (
+        os.getenv("VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM", "0") == "1"
+    ),
     # Enable mctlass fused MoE kernels.
     "MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE": lambda: bool(
         int(os.getenv("MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE", "1"))
@@ -113,10 +118,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     ),
     # Opt in to source-ranked fused norm/quant/pack transport. The legacy
     # W4A8 spelling remains an input alias.
-    "VLLM_METAX_SOURCE_PACKED_MOE": lambda: bool(
-        int(os.environ.get("VLLM_METAX_SOURCE_PACKED_MOE", "0"))
-    )
-    or bool(int(os.environ.get("VLLM_METAX_W4A8_SOURCE_PACKED_MOE", "0"))),
+    "VLLM_METAX_SOURCE_PACKED_MOE": lambda: (
+        bool(int(os.environ.get("VLLM_METAX_SOURCE_PACKED_MOE", "0")))
+        or bool(int(os.environ.get("VLLM_METAX_W4A8_SOURCE_PACKED_MOE", "0")))
+    ),
     # Use mcoplib's native fused activation/quant/pack kernel when available.
     "VLLM_METAX_NATIVE_MASKED_ACT": lambda: bool(
         int(os.environ.get("VLLM_METAX_NATIVE_MASKED_ACT", "0"))

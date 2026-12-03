@@ -204,6 +204,42 @@ if(VLLM_GPU_LANG STREQUAL "CUDA")
     WITH_SOABI)
 endif()
 
+# Keep this opt-in kernel independent of the mcoplib provider.
+if(USE_MACA AND VLLM_GPU_LANG STREQUAL "CUDA")
+  find_program(MACA_C500_COMPILER mxcc
+    HINTS "$ENV{MACA_CLANG_PATH}" "${MACA_PATH}/mxgpu_llvm/bin" "${MACA_PATH}/bin"
+    REQUIRED)
+  find_library(MACA_RUNTIME_LIBRARY mcruntime
+    HINTS "${MACA_PATH}/lib" "${MACA_PATH}/lib64" REQUIRED)
+
+  # Compile native MACA separately from the host-side Torch binding.
+  set(C500_RMSNORM_SRC
+    "${CMAKE_CURRENT_SOURCE_DIR}/csrc/libtorch_stable/c500_gemma_rmsnorm.cu")
+  set(C500_RMSNORM_OBJ "${CMAKE_CURRENT_BINARY_DIR}/c500_gemma_rmsnorm_kernel.o")
+  add_custom_command(
+    OUTPUT "${C500_RMSNORM_OBJ}"
+    COMMAND "${MACA_C500_COMPILER}" -x maca -offload-arch xcore1000
+            --maca-path=${MACA_PATH} -std=c++17 -O3 -ffp-contract=off -fPIC
+            -I${MACA_PATH}/include -I${MACA_PATH}/include/mcr
+            -c "${C500_RMSNORM_SRC}" -o "${C500_RMSNORM_OBJ}"
+    DEPENDS "${C500_RMSNORM_SRC}"
+    VERBATIM)
+  set_source_files_properties("${C500_RMSNORM_OBJ}" PROPERTIES
+    GENERATED TRUE EXTERNAL_OBJECT TRUE)
+
+  define_gpu_extension_target(
+    _C500_rmsnorm
+    DESTINATION vllm_metax
+    LANGUAGE CXX
+    SOURCES csrc/libtorch_stable/c500_gemma_rmsnorm.cpp "${C500_RMSNORM_OBJ}"
+    INCLUDE_DIRECTORIES "${MACA_PATH}/include" "${MACA_PATH}/include/mcr"
+    LIBRARIES "${MACA_RUNTIME_LIBRARY}"
+    USE_SABI 3
+    WITH_SOABI)
+  target_compile_definitions(_C500_rmsnorm PRIVATE
+    TORCH_TARGET_VERSION=0x020A000000000000ULL USE_CUDA)
+endif()
+
 #
 # _C_stable_libtorch extension (ops registered via STABLE_TORCH_LIBRARY)
 #
