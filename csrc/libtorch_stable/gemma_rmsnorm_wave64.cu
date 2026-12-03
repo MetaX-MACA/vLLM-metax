@@ -66,10 +66,10 @@ __global__ void gemma_rmsnorm_kernel(const Four* input, const Four* residual,
 
 }  // namespace
 
-mcError_t launch_c500_gemma_rmsnorm(const void* input, const void* weight,
-                                    const void* residual, void* output,
-                                    void* residual_out, int rows,
-                                    mcStream_t stream) {
+mcError_t launch_gemma_rmsnorm_wave64(const void* input, const void* weight,
+                                      const void* residual, void* output,
+                                      void* residual_out, int rows,
+                                      mcStream_t stream) {
   const auto* x = static_cast<const Four*>(input);
   const auto* w = static_cast<const Four*>(weight);
   auto* y = static_cast<Four*>(output);

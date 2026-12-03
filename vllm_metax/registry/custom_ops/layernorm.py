@@ -12,25 +12,25 @@ from vllm_metax import envs as metax_envs
 
 
 @lru_cache(maxsize=1)
-def _c500_gemma_rmsnorm():
+def _gemma_rmsnorm_wave64():
     try:
-        import_module("vllm_metax._C500_rmsnorm")
+        import_module("vllm_metax._C_gemma_rmsnorm_wave64")
     except ModuleNotFoundError as exc:
-        if exc.name != "vllm_metax._C500_rmsnorm":
+        if exc.name != "vllm_metax._C_gemma_rmsnorm_wave64":
             raise
         return None
 
-    @torch.library.register_fake("_C500_rmsnorm::gemma_rmsnorm")
+    @torch.library.register_fake("_C_gemma_rmsnorm_wave64::gemma_rmsnorm")
     def fake(input, weight, residual=None):
         return (
             torch.empty_like(input),
             torch.empty_like(input) if residual is not None else None,
         )
 
-    return torch.ops._C500_rmsnorm.gemma_rmsnorm
+    return torch.ops._C_gemma_rmsnorm_wave64.gemma_rmsnorm
 
 
-def _use_c500_gemma_rmsnorm(x, weight, residual, eps):
+def _use_gemma_rmsnorm_wave64(x, weight, residual, eps):
     if (
         envs.VLLM_BATCH_INVARIANT
         or torch.compiler.is_compiling()
@@ -73,10 +73,13 @@ class MacaRMSNorm(RMSNorm):
 @GemmaRMSNorm.register_oot
 class MacaGemmaRMSNorm(GemmaRMSNorm):
     def forward_oot(self, x, residual=None):
-        if metax_envs.VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM and _use_c500_gemma_rmsnorm(
-            x, self.weight, residual, self.variance_epsilon
+        if (
+            metax_envs.VLLM_METAX_ENABLE_GEMMA_RMSNORM_WAVE64
+            and _use_gemma_rmsnorm_wave64(
+                x, self.weight, residual, self.variance_epsilon
+            )
         ):
-            op = _c500_gemma_rmsnorm()
+            op = _gemma_rmsnorm_wave64()
             if op is not None:
                 y, residual_out = op(x, self.weight, residual)
                 return y if residual is None else (y, residual_out)

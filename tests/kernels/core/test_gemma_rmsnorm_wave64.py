@@ -9,7 +9,7 @@ from vllm import ir
 from vllm.config import CompilationConfig, VllmConfig, set_current_vllm_config
 from vllm_metax.registry.custom_ops.layernorm import (
     MacaGemmaRMSNorm,
-    _c500_gemma_rmsnorm,
+    _gemma_rmsnorm_wave64,
 )
 
 pytestmark = pytest.mark.requires_maca
@@ -20,7 +20,7 @@ class RecordGemmaKernel(TorchDispatchMode):
         self.calls = 0
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
-        if func is torch.ops._C500_rmsnorm.gemma_rmsnorm.default:
+        if func is torch.ops._C_gemma_rmsnorm_wave64.gemma_rmsnorm.default:
             self.calls += 1
         return func(*args, **(kwargs or {}))
 
@@ -37,14 +37,14 @@ def c500(device):
     props = torch.cuda.get_device_properties(device)
     if "C500" not in props.name or props.warp_size != 64:
         pytest.skip("requires a MetaX C500 Wave64 device")
-    assert _c500_gemma_rmsnorm() is not None, "missing packaged C500 extension"
+    assert _gemma_rmsnorm_wave64() is not None, "missing Wave64 Gemma RMSNorm extension"
     return device
 
 
 @pytest.mark.parametrize("rows", [1024, 1025, 3072, 4096])
 @pytest.mark.parametrize("with_residual", [False, True])
 def test_gemma_wave64_eager_matches_native(c500, monkeypatch, rows, with_residual):
-    monkeypatch.setenv("VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM", "1")
+    monkeypatch.setenv("VLLM_METAX_ENABLE_GEMMA_RMSNORM_WAVE64", "1")
     rng = torch.Generator(device=c500).manual_seed(73)
     opts = {"device": c500, "dtype": torch.bfloat16, "generator": rng}
     x = torch.randn((rows, 5120), **opts) * 0.08
@@ -74,7 +74,7 @@ def test_gemma_wave64_eager_matches_native(c500, monkeypatch, rows, with_residua
 @pytest.mark.parametrize("case", ["disabled", "short", "strided", "offset", "epsilon"])
 def test_gemma_wave64_falls_back(c500, monkeypatch, case):
     monkeypatch.setenv(
-        "VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM", "0" if case == "disabled" else "1"
+        "VLLM_METAX_ENABLE_GEMMA_RMSNORM_WAVE64", "0" if case == "disabled" else "1"
     )
     opts = {"device": c500, "dtype": torch.bfloat16}
     rows = 512 if case == "short" else 1024

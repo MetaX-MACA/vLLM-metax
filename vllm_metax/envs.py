@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     VERBOSE: bool = False
     USE_PRECOMPILED_KERNEL: bool = True
     VLLM_METAX_OPTIMIZED_DP_ALL2ALL: bool = True
-    VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM: bool = False
+    VLLM_METAX_ENABLE_GEMMA_RMSNORM_WAVE64: bool = False
     MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE: bool = True
     USE_VLLM_TRITON_EXPERT: bool = False
     VLLM_METAX_ENABLE_FA_SPLIT_FORWARD: bool = True
@@ -63,9 +63,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
         int(os.environ.get("USE_PRECOMPILED_KERNEL", "1"))
     ),
     # ================== Runtime Env Vars ==================
-    # Opt in to the exact C500 eager Gemma RMSNorm kernel.
-    "VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM": lambda: (
-        os.getenv("VLLM_METAX_ENABLE_C500_GEMMA_RMSNORM", "0") == "1"
+    # Opt in to the exact eager Wave64 Gemma RMSNorm kernel.
+    "VLLM_METAX_ENABLE_GEMMA_RMSNORM_WAVE64": lambda: (
+        os.getenv("VLLM_METAX_ENABLE_GEMMA_RMSNORM_WAVE64", "0") == "1"
     ),
     # Enable mctlass fused MoE kernels.
     "MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE": lambda: bool(

@@ -14,10 +14,10 @@
 
 #include "../core/registration.h"
 
-mcError_t launch_c500_gemma_rmsnorm(const void* input, const void* weight,
-                                    const void* residual, void* output,
-                                    void* residual_out, int rows,
-                                    mcStream_t stream);
+mcError_t launch_gemma_rmsnorm_wave64(const void* input, const void* weight,
+                                      const void* residual, void* output,
+                                      void* residual_out, int rows,
+                                      mcStream_t stream);
 
 namespace {
 
@@ -69,7 +69,7 @@ std::tuple<Tensor, std::optional<Tensor>> gemma_rmsnorm(
   Tensor output = empty_like(input);
   std::optional<Tensor> residual_out;
   if (residual) residual_out.emplace(empty_like(input));
-  auto status = launch_c500_gemma_rmsnorm(
+  auto status = launch_gemma_rmsnorm_wave64(
       input.const_data_ptr(), weight.const_data_ptr(),
       residual ? residual->const_data_ptr() : nullptr,
       output.mutable_data_ptr(),
@@ -81,14 +81,14 @@ std::tuple<Tensor, std::optional<Tensor>> gemma_rmsnorm(
 
 }  // namespace
 
-STABLE_TORCH_LIBRARY_FRAGMENT(_C500_rmsnorm, ops) {
+STABLE_TORCH_LIBRARY_FRAGMENT(_C_gemma_rmsnorm_wave64, ops) {
   ops.def(
       "gemma_rmsnorm(Tensor input, Tensor weight, Tensor? residual=None) -> "
       "(Tensor, Tensor?)");
 }
 
-STABLE_TORCH_LIBRARY_IMPL(_C500_rmsnorm, CUDA, ops) {
+STABLE_TORCH_LIBRARY_IMPL(_C_gemma_rmsnorm_wave64, CUDA, ops) {
   ops.impl("gemma_rmsnorm", TORCH_BOX(&gemma_rmsnorm));
 }
 
-REGISTER_EXTENSION(_C500_rmsnorm)
+REGISTER_EXTENSION(_C_gemma_rmsnorm_wave64)
