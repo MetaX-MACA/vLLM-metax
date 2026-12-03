@@ -385,6 +385,10 @@ ext_modules = []
 
 ext_modules.append(CMakeExtension(name="vllm_metax.cumem_allocator"))
 
+if _is_maca():
+    ext_modules.append(CMakeExtension(name="vllm_metax._C_gemma_rmsnorm_wave64"))
+
+
 if _build_custom_ops():
     ext_modules.append(CMakeExtension(name="vllm_metax._C_stable_libtorch"))
     ext_modules.append(CMakeExtension(name="vllm_metax._moe_C_stable_libtorch"))
