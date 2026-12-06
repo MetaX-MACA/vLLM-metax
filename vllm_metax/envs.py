@@ -16,10 +16,12 @@ if TYPE_CHECKING:
     USE_PRECOMPILED_KERNEL: bool = True
     VLLM_METAX_OPTIMIZED_DP_ALL2ALL: bool = True
     MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE: bool = True
+    MACA_VLLM_ENABLE_FP32_ROUTER_GEMV: bool = True
     USE_VLLM_TRITON_EXPERT: bool = False
     VLLM_METAX_ENABLE_FA_SPLIT_FORWARD: bool = True
     VLLM_METAX_USE_FP8_WO_A: bool = True
     VLLM_METAX_USE_QUANT_MAIN_PROJ: bool = True
+    VLLM_METAX_TF32_HC_PRENORM_GEMM_IMPL_MCTLASSEX: bool = False
     VLLM_METAX_USE_SGL_FUSED_MOE_GROUPED_TOPK: bool = False
     VLLM_METAX_USE_FLASHINFER_SAMPLER: bool = False
     VLLM_METAX_DISABLE_ASYNC_OUTPUT: bool = True
@@ -66,6 +68,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE": lambda: bool(
         int(os.getenv("MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE", "1"))
     ),
+    # Use the generic single-token FP32 router GEMV on MACA.
+    "MACA_VLLM_ENABLE_FP32_ROUTER_GEMV": lambda: bool(
+        int(os.getenv("MACA_VLLM_ENABLE_FP32_ROUTER_GEMV", "1"))
+    ),
     # if set, enable combine allreduce all2all
     "VLLM_METAX_OPTIMIZED_DP_ALL2ALL": lambda: bool(
         int(os.environ.get("VLLM_METAX_OPTIMIZED_DP_ALL2ALL", "1"))
@@ -83,6 +89,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # if set, quant config of main_proj is set to default
     "VLLM_METAX_USE_QUANT_MAIN_PROJ": lambda: bool(
         int(os.environ.get("VLLM_METAX_USE_QUANT_MAIN_PROJ", "1"))
+    ),
+    # Opt into mctlassEx for the mHC prenorm GEMM.
+    "VLLM_METAX_TF32_HC_PRENORM_GEMM_IMPL_MCTLASSEX": lambda: bool(
+        int(os.getenv("VLLM_METAX_TF32_HC_PRENORM_GEMM_IMPL_MCTLASSEX", "0"))
     ),
     # if set, enable sglang fused grouped topk ops on deepseek and kimi model
     "VLLM_METAX_USE_SGL_FUSED_MOE_GROUPED_TOPK": lambda: bool(

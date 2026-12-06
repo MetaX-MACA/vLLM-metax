@@ -3,7 +3,8 @@
 ## 1. Identity and scope
 
 - Registered architectures: `Glm5NextForCausalLM`,
-  `Glm5NextForConditionalGeneration`.
+  `Glm5NextForConditionalGeneration`, and `Glm5NextMTPModel`.
+  The draft uses the local decoder and MetaX K-pool indexer.
 - Target vLLM `v0.33.0`,
   `4ba787ec9959e566d3b587a796dff07673324da5`; prior vLLM `v0.32.0`.
 - Scope includes the text backbone, vision tower/processor, KDA hybrid
@@ -38,33 +39,57 @@ The target top-k width contract remains `round_up(index_topk + index_kpool -
   4096, 64 Q/KV heads, QK/V dimensions 256, 288 routed experts, eight active
   experts, one shared expert, `index_topk=2048`, and `index_kpool=4`.
 - Runtime activation/weight quantization is compressed-tensors W8A8.
+- For dynamic per-token W8A8, KDA linears honor the checkpoint exclusions.
+  The merged q/k/v/b/f_a/g_a projection loads six per-channel weight scales
+  through the same TP mapping as its weights, with f_a and g_a replicated.
+  f_b, g_b, and o use their own checkpoint quantization schemes. The KDA
+  convolutions retain FP32 weights. Other checkpoint formats keep the
+  existing unquantized KDA linears.
 - Preserve fused routing, shared experts, KDA convolution/state mappings,
   multimodal projection, checkpoint names, and post-load repacking.
 - C500 executes BF16/INT8. FP8/FP4 branches are source-reviewed but unverified.
 
 ## 5. Attention and indexer cache
 
+- INT8 indexer prefill uses DeepGEMM's `maca_c` backend. The prefill metadata
+  builder creates versioned window bounds once per chunk for reuse across layers.
 - Sparse K-pool pages store all 128-byte INT8 quantized rows first and one
   FP32 scale per row after the value region. Rows are their pool slots in
   stored-state units.
 - A pool is `index_kpool` consecutive token keys. The INT8 path applies
   Hadamard-128 rotation, materializes BF16, then uses symmetric INT8
   round-half-away-from-zero.
-- The incomplete tail is stored in a separate BF16 tail cache
-  `[pools, kpool, 128]`. Main KV pages follow the configured attention block
-  size and allocator-provided block stride.
+- Unpooled keys and gate scores use a separate BF16 tail cache with shape
+  `[num_blocks, 2, ring_size, head_dim]`. Main KV pages follow the configured
+  attention block size and allocator-provided block stride.
 - For the GLM-5.3 sample the top-k buffer width is `round_up(2048 + 4 - 1,
   128) == 2176`; entries are `int32`. Decode retains `kpool-1` tail columns
   after the logical top-k history.
 - Compressed block tables, physical slot IDs and cache positions use stored
   pool units while main KV uses token units; expansion happens only at the
   documented attention boundary.
+- MACA kernel pages hold 64 stored states. With kpool 4 the indexer advertises
+  256 token positions per kernel page so hybrid KV block alignment selects
+  pages that match the native INT8 paged MQA kernel.
+- The flat BF16 sparse MLA prefill kernel can load KV row zero for masked
+  indices. The paged-cache path clears that reserved row before the call to
+  prevent masked loads from introducing NaNs into attention outputs.
 
 ## 6. Other execution contracts
 
 - Preserve KDA recurrent state, mHC post/pre fusion, multimodal tower
   projection, shared-expert routing, and MTP iteration behavior.
+- At a pipeline boundary, finish the last layer's deferred mHC post operation
+  and send the resulting `[tokens, hc_mult, hidden_size]` residual stream. The
+  receiver starts with standalone mHC pre. Non-mHC models and boundaries
+  before layer zero or after the final contraction send `[tokens, hidden_size]`.
+  Gather any sequence-parallel shards before PP transport so the next stage
+  can shard the complete token axis again.
 - MTP uses the same sparse top-k buffer contract and cache-position units.
+  All decode formats share validation of slot mappings and tail ring size.
+  The indexer query dtype selects the format-specific cache writer.
+  The pool size still defines compression boundaries. Speculative tokens use
+  the extra ring slots so later drafts preserve the keys needed for retries.
 - Sequence/context-parallel exchange reserves transient rows before top-k
   exchange and uses `cache_interleave_size / index_kpool` for pool units.
 

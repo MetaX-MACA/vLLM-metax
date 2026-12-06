@@ -13,7 +13,10 @@ import torch
 
 from vllm.triton_utils import tl, triton
 
-from vllm_metax.models.glm5next.metax.ops.kpool_compress import _hadamard128
+from vllm_metax.models.glm5next.metax.ops.kpool_compress import (
+    _hadamard128,
+    _validate_kpool_decode_inputs,
+)
 
 
 @triton.jit
@@ -259,6 +262,7 @@ def _kpool_decode_update_batched_int8_kernel(
     PAGE_SIZE: tl.constexpr,
     CACHE_BYTES_PER_PAGE: tl.constexpr,
     POOL_SIZE: tl.constexpr,
+    TAIL_RING_SIZE: tl.constexpr,
     HEAD_DIM: tl.constexpr,
     SCALE_OFFSET_BYTES: tl.constexpr,
     BLOCK_D: tl.constexpr,
@@ -276,7 +280,8 @@ def _kpool_decode_update_batched_int8_kernel(
 
         safe_position = tl.maximum(position, 0)
         pool_slot = safe_position % POOL_SIZE
-        tail_block = tl.maximum(tail_slot, 0) // POOL_SIZE
+        tail_ring_slot = safe_position % TAIL_RING_SIZE
+        tail_block = tl.maximum(tail_slot, 0) // TAIL_RING_SIZE
         tail_valid = (
             (tail_slot >= 0) & (tail_block >= 0) & (tail_block < num_tail_blocks)
         )
@@ -301,7 +306,7 @@ def _kpool_decode_update_batched_int8_kernel(
             max_score = tl.full((BLOCK_D,), -float("inf"), tl.float32)
             for previous_slot in tl.static_range(0, POOL_SIZE):
                 is_current = previous_slot == pool_slot
-                physical_slot = (pool_start + previous_slot) % POOL_SIZE
+                physical_slot = (pool_start + previous_slot) % TAIL_RING_SIZE
                 tail_score_offsets = (
                     tail_block * tail_stride_0
                     + tail_stride_1
@@ -325,7 +330,7 @@ def _kpool_decode_update_batched_int8_kernel(
             denominator = tl.full((BLOCK_D,), 0.0, tl.float32)
             for previous_slot in tl.static_range(0, POOL_SIZE):
                 is_current = previous_slot == pool_slot
-                physical_slot = (pool_start + previous_slot) % POOL_SIZE
+                physical_slot = (pool_start + previous_slot) % TAIL_RING_SIZE
                 tail_score_offsets = (
                     tail_block * tail_stride_0
                     + tail_stride_1
@@ -385,7 +390,7 @@ def _kpool_decode_update_batched_int8_kernel(
         stash_valid = (position >= 0) & tail_valid
         tail_key_offsets = (
             tail_block * tail_stride_0
-            + pool_slot * tail_stride_2
+            + tail_ring_slot * tail_stride_2
             + offsets * tail_stride_3
         )
         tail_score_offsets = tail_key_offsets + tail_stride_1
@@ -418,39 +423,20 @@ def kpool_decode_update_and_maybe_write_cache_int8(
     _validate_int8_cache(kv_cache, head_dim)
     if head_dim != 128:
         raise ValueError(f"INT8 kpool requires head_dim=128, got {head_dim}")
-    if tail_kv_cache.dtype != torch.bfloat16:
-        raise TypeError(f"INT8 kpool requires BF16 tail, got {tail_kv_cache.dtype}")
-    if key.ndim != 3 or key.shape[2] != head_dim:
-        raise ValueError(f"Expected key [B, N, {head_dim}], got {key.shape}")
-    if key.dtype != torch.bfloat16 or slot_score.dtype != torch.bfloat16:
-        raise TypeError("INT8 kpool requires BF16 key and slot_score inputs")
-    if slot_score.shape != key.shape:
-        raise ValueError("slot_score must have the same shape as key")
-
-    num_requests, next_n, _ = key.shape
-    if num_requests == 0 or next_n == 0:
-        return
-    if tail_kv_cache.ndim != 4 or tail_kv_cache.shape[1:] != (
-        2,
+    sizes = _validate_kpool_decode_inputs(
+        tail_kv_cache,
+        tail_slot_mapping,
+        key,
+        slot_score,
+        ape,
+        slot_mapping,
+        positions,
         pool_size,
         head_dim,
-    ):
-        raise ValueError(
-            "Expected tail cache [num_blocks, 2, pool_size, head_dim], got "
-            f"{tail_kv_cache.shape}"
-        )
-    expected_shape = (num_requests, next_n)
-    for name, tensor in (
-        ("tail_slot_mapping", tail_slot_mapping),
-        ("slot_mapping", slot_mapping),
-        ("positions", positions),
-    ):
-        if tensor.shape != expected_shape:
-            raise ValueError(f"Expected {name} {expected_shape}, got {tensor.shape}")
-    if ape.shape != (pool_size, head_dim) or ape.dtype != torch.float32:
-        raise ValueError(
-            f"Expected FP32 APE [{pool_size}, {head_dim}], got {ape.shape}"
-        )
+    )
+    if sizes is None:
+        return
+    num_requests, next_n, ring_size = sizes
 
     tail_slot_mapping = tail_slot_mapping.contiguous()
     slot_mapping = slot_mapping.contiguous()
@@ -484,6 +470,7 @@ def kpool_decode_update_and_maybe_write_cache_int8(
         PAGE_SIZE=page_size,
         CACHE_BYTES_PER_PAGE=cache_bytes_per_page,
         POOL_SIZE=pool_size,
+        TAIL_RING_SIZE=ring_size,
         HEAD_DIM=head_dim,
         SCALE_OFFSET_BYTES=page_size * head_dim,
         BLOCK_D=triton.next_power_of_2(head_dim),

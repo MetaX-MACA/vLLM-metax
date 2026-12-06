@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 import torch
+
+from vllm_metax.models.glm5next.metax.ops.kpool_compress import (
+    kpool_decode_update_and_maybe_write_cache_batched,
+)
 from vllm_metax.utils.deep_gemm import (
     bf16_mqa_logits,
     bf16_paged_mqa_logits,
@@ -18,6 +22,44 @@ from vllm_metax.models.glm5next.metax.kpool_int8 import (
     kpool_compress_insert_int8,
     kpool_decode_update_and_maybe_write_cache_int8,
 )
+
+
+def kpool_decode_update(
+    kv_cache: torch.Tensor,
+    tail_kv_cache: torch.Tensor,
+    tail_slot_mapping: torch.Tensor,
+    key: torch.Tensor,
+    slot_score: torch.Tensor,
+    ape: torch.Tensor,
+    slot_mapping: torch.Tensor,
+    positions: torch.Tensor,
+    pool_size: int,
+    head_dim: int,
+    *,
+    query_dtype: torch.dtype,
+    round_fp8_scale: bool,
+) -> None:
+    """Update the BF16 tail and write completed pools in the indexer format."""
+    args = (
+        kv_cache,
+        tail_kv_cache,
+        tail_slot_mapping,
+        key,
+        slot_score,
+        ape,
+        slot_mapping,
+        positions,
+        pool_size,
+        head_dim,
+    )
+    if query_dtype in (torch.bfloat16, torch.float16):
+        kpool_decode_update_and_maybe_write_cache_bf16(*args)
+    elif query_dtype == torch.int8:
+        kpool_decode_update_and_maybe_write_cache_int8(*args)
+    else:
+        kpool_decode_update_and_maybe_write_cache_batched(
+            *args, round_scale=round_fp8_scale
+        )
 
 
 def _mqa_logits_by_dtype(

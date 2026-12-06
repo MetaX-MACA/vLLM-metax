@@ -90,7 +90,11 @@ def moe_kernel_quantize_input(
     is_scale_swizzled: bool = True,
     is_scale_transposed: bool = False,
     quantization_emulation: bool = False,
-    mx_alignment: int = 0,
+    # Keep extra upstream kwargs in **kwargs on purpose: HPCC image builds do a
+    # global text replacement on this alignment kwarg name. Spelling it as a
+    # normal parameter here would become the wrongly-renamed form after that
+    # replacement and reject the caller's original kwarg.
+    **kwargs: int,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Quantize fused-MoE activations, accepting MetaX's string int8 dtype.
 
@@ -121,5 +125,5 @@ def moe_kernel_quantize_input(
         is_scale_swizzled=is_scale_swizzled,
         is_scale_transposed=is_scale_transposed,
         quantization_emulation=quantization_emulation,
-        mx_alignment=mx_alignment,
+        **kwargs,
     )

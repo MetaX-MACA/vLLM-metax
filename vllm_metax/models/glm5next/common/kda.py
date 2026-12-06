@@ -50,6 +50,7 @@ from vllm.v1.attention.backends.gdn_attn import GDNAttentionMetadata
 from vllm.v1.kv_cache_interface import MambaSpec
 from vllm.v1.worker.workspace import current_workspace_manager
 
+from vllm_metax.models.glm5next.common.quantization import get_kda_quant_config
 from vllm_metax.models.glm5next.metax.ops.third_party.kda import (
     chunk_kda_with_fused_gate,
     fused_recurrent_kda,
@@ -204,13 +205,9 @@ class Glm5NextLinearAttention(GatedDeltaNetAttention):
         vllm_config: VllmConfig,
         prefix: str = "",
     ) -> None:
-        # KDA projections remain BF16 because fp8 checkpoints omit their scales.
-        saved_quant_config = vllm_config.quant_config
-        try:
-            vllm_config.quant_config = None
-            super().__init__(config, vllm_config, prefix)
-        finally:
-            vllm_config.quant_config = saved_quant_config
+        super().__init__(config, vllm_config, prefix)
+        # GLM FP8 checkpoints keep these projections in BF16.
+        self.quant_config = get_kda_quant_config(vllm_config.quant_config, prefix)
 
         self.head_dim = config.linear_head_dim
         self.num_heads = config.linear_num_heads

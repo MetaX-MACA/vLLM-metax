@@ -591,6 +591,10 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
                 weight_loader = getattr(param, "weight_loader", default_weight_loader)
                 weight_loader(param, loaded_weight)
                 loaded_params.add(name)
+        if "model.embed_tokens.weight" in loaded_params:
+            self.has_own_embed_tokens = True
+        if "lm_head.weight" in loaded_params:
+            self.has_own_lm_head = True
 
         if self.model.confidence_head is not None and not loaded_confidence_head:
             self.model.confidence_head = None
@@ -617,6 +621,10 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
             return None
         stage = int(m.group(1))
         rest = m.group(2)
+        if rest == "emb.tok_emb.weight":
+            return "model.embed_tokens.weight"
+        if rest == "head.weight":
+            return "lm_head.weight"
         if rest.startswith("confidence_head.") and self.model.confidence_head is None:
             return None
         # Head-stack params live at model level (mtp.last), context combiner at

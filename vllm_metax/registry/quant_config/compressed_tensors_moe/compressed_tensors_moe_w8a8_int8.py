@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 import torch
+
+from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
     FusedMoEQuantConfig,
@@ -31,6 +33,9 @@ from vllm_metax.model_executor.layers.fused_moe.oracle.int8 import (
     make_int8_moe_quant_config,
     select_int8_moe_backend,
 )
+
+
+logger = init_logger("vllm.metax.compressed_tensors")
 
 
 # -----------------------------------------------------------
@@ -101,6 +106,7 @@ class CompressedTensorsW8A8Int8MoEMethod(vllm_ctm_w8a8_int8):
         self.moe_kernel.fused_experts.process_weights_after_loading(layer)
 
     def get_fused_moe_quant_config(self, layer: torch.nn.Module) -> FusedMoEQuantConfig:
+        # Standard Triton can use the same INT8 weights with BF16 activations.
         return make_int8_moe_quant_config(
             w1_scale=layer.w13_weight_scale,
             w2_scale=layer.w2_weight_scale,

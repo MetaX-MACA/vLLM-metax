@@ -624,6 +624,63 @@ def _kpool_decode_update_batched_kernel(
         )
 
 
+def _validate_kpool_decode_inputs(
+    tail_kv_cache: torch.Tensor,
+    tail_slot_mapping: torch.Tensor,
+    key: torch.Tensor,
+    slot_score: torch.Tensor,
+    ape: torch.Tensor,
+    slot_mapping: torch.Tensor,
+    positions: torch.Tensor,
+    pool_size: int,
+    head_dim: int,
+) -> tuple[int, int, int] | None:
+    """Validate shared decode metadata and return batch and tail ring sizes."""
+    if tail_kv_cache.dtype != torch.bfloat16:
+        raise TypeError(f"K-pool decode requires BF16 tail, got {tail_kv_cache.dtype}")
+    if key.ndim != 3 or key.shape[2] != head_dim:
+        raise ValueError(f"Expected key [B, N, {head_dim}], got {key.shape}")
+    if key.dtype != torch.bfloat16 or slot_score.dtype != torch.bfloat16:
+        raise TypeError("K-pool decode requires BF16 key and slot_score")
+    if slot_score.shape != key.shape:
+        raise ValueError("slot_score must have the same shape as key")
+
+    num_requests, next_n, _ = key.shape
+    if num_requests == 0 or next_n == 0:
+        return None
+    if (
+        tail_kv_cache.ndim != 4
+        or tail_kv_cache.shape[1] != 2
+        or tail_kv_cache.shape[3] != head_dim
+    ):
+        raise ValueError(
+            "Expected tail cache [num_blocks, 2, ring_size, head_dim], got "
+            f"{tail_kv_cache.shape}"
+        )
+    ring_size = tail_kv_cache.shape[2]
+    if pool_size <= 0 or ring_size < pool_size or ring_size % pool_size != 0:
+        raise ValueError(
+            f"Expected tail ring size to be a multiple of positive pool size "
+            f"{pool_size}, got {ring_size}"
+        )
+
+    expected_mapping_shape = (num_requests, next_n)
+    for name, tensor in (
+        ("tail_slot_mapping", tail_slot_mapping),
+        ("slot_mapping", slot_mapping),
+        ("positions", positions),
+    ):
+        if tensor.shape != expected_mapping_shape:
+            raise ValueError(
+                f"Expected {name} {expected_mapping_shape}, got {tensor.shape}"
+            )
+    if ape.shape != (pool_size, head_dim) or ape.dtype != torch.float32:
+        raise ValueError(
+            f"Expected FP32 APE [{pool_size}, {head_dim}], got {ape.shape}"
+        )
+    return num_requests, next_n, ring_size
+
+
 def kpool_decode_update_and_maybe_write_cache_batched(
     kv_cache: torch.Tensor,
     tail_kv_cache: torch.Tensor,
@@ -649,7 +706,7 @@ def kpool_decode_update_and_maybe_write_cache_batched(
 
     Args:
         kv_cache: indexer K cache ``[num_blocks, block_size, head_dim+4]`` uint8.
-        tail_kv_cache: paged tail cache ``[num_blocks, 2, pool_size, head_dim]``
+        tail_kv_cache: paged tail cache ``[num_blocks, 2, ring_size, head_dim]``
             bf16 (K at half 0, gate score at half 1).
         tail_slot_mapping: ``[num_requests, next_n]`` int32.
         key: ``[num_requests, next_n, head_dim]`` bf16.
@@ -659,27 +716,23 @@ def kpool_decode_update_and_maybe_write_cache_batched(
         positions: ``[num_requests, next_n]`` int32.
         pool_size: Number of tokens compressed into one cache entry.
         head_dim: Indexer head dimension.
-        round_scale: Round each fp8 scale down to a power of two.
+        round_scale: Round each FP8 scale up to a power of two.
 
     """
-    num_requests, next_n = key.shape[0], key.shape[1]
-    if num_requests == 0 or next_n == 0:
+    sizes = _validate_kpool_decode_inputs(
+        tail_kv_cache,
+        tail_slot_mapping,
+        key,
+        slot_score,
+        ape,
+        slot_mapping,
+        positions,
+        pool_size,
+        head_dim,
+    )
+    if sizes is None:
         return
-    assert tail_kv_cache.ndim == 4
-    assert tail_kv_cache.shape[1] == 2
-    ring = tail_kv_cache.shape[2]
-    assert ring >= pool_size and ring % pool_size == 0, (ring, pool_size)
-    assert tail_kv_cache.shape[3] == head_dim
-    assert tail_kv_cache.dtype == torch.bfloat16
-    assert key.ndim == 3 and key.shape[2] == head_dim
-    assert slot_score.shape == key.shape
-    assert ape.shape == (pool_size, head_dim)
-    assert tail_slot_mapping.shape == (num_requests, next_n)
-    assert slot_mapping.shape == (num_requests, next_n)
-    assert positions.shape == (num_requests, next_n)
-    assert key.dtype == torch.bfloat16
-    assert slot_score.dtype == torch.bfloat16
-    assert ape.dtype == torch.float32
+    num_requests, next_n, ring_size = sizes
     assert kv_cache.dtype == torch.uint8
 
     page_size = kv_cache.shape[1]
@@ -694,6 +747,7 @@ def kpool_decode_update_and_maybe_write_cache_batched(
     tail_slot_mapping = tail_slot_mapping.contiguous()
     slot_mapping = slot_mapping.contiguous()
     positions = positions.contiguous()
+    ape = ape.contiguous()
 
     _kpool_decode_update_batched_kernel[(num_requests,)](
         buf_fp8,
@@ -714,7 +768,7 @@ def kpool_decode_update_and_maybe_write_cache_batched(
         PAGE_SIZE=page_size,
         BUF_NUMEL_PER_PAGE=buf.stride(0),
         POOL_SIZE=pool_size,
-        RING=ring,
+        RING=ring_size,
         TAIL_BLOCK_ELEMS=tail_kv_cache.stride(0),
         KPOOL_HEAD=tail_kv_cache.stride(1),
         HEAD_DIM=head_dim,

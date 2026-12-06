@@ -910,6 +910,21 @@ class FlashMLASparseMetadataBuilder(
             )
         return chunks
 
+    def build_for_drafting(
+        self,
+        common_attn_metadata: CommonAttentionMetadata,
+        draft_index: int,
+    ) -> FlashMLASparseMetadata | FlashMLASparseBF16Metadata:
+        if draft_index == 1:
+            # The second draft uses one query row per request.
+            # Discard the row mapping built for the first draft.
+            common_attn_metadata._token_to_req_indices_cache = None
+
+        return super().build_for_drafting(
+            common_attn_metadata=common_attn_metadata,
+            draft_index=draft_index,
+        )
+
     def build(
         self,
         common_prefix_len: int,
@@ -1525,6 +1540,9 @@ class FlashMLASparseImpl(
                 kv_rows, block_stride_rows = flat_kv_row_view(
                     kv_c_and_k_pe_cache, attn_metadata.block_size
                 )
+                # NOTE(metax): Masked loads in flat BF16 FlashMLA can read row
+                # zero. Keep that reserved null KV row finite after warmup.
+                kv_rows[0].zero_()
                 prefill_indices, topk_length = triton_convert_req_index_to_global_index(
                     attn_metadata.req_id_per_token[num_decode_tokens:num_mqa_tokens],
                     attn_metadata.block_table,

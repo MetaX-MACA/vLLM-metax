@@ -135,9 +135,27 @@ def with_mxsml_context(fn: Callable[_P, _R]) -> Callable[_P, _R]:
     return wrapper
 
 
+def _is_step5(vllm_config) -> bool:
+    """Whether the configured model is a Step5 variant."""
+    architectures = (
+        getattr(getattr(vllm_config, "model_config", None), "architectures", None) or ()
+    )
+    return any(str(arch).startswith("Step5") for arch in architectures)
+
+
 class MacaPlatformBase(Platform):
     @classmethod
+    def register_custom_kv_cache_specs(cls, vllm_config) -> None:
+        super().register_custom_kv_cache_specs(vllm_config)
+        if _is_step5(vllm_config):
+            from vllm_metax.models.step5.kv_cache_config import register_cache_spec
+
+            register_cache_spec()
+
+    @classmethod
     def get_kv_cache_config_builder_cls(cls, vllm_config: VllmConfig) -> str:
+        if _is_step5(vllm_config):
+            return "vllm_metax.models.step5.kv_cache_config.Step5KVCacheConfigBuilder"
         return "vllm_metax.v1.core.kv_cache_config_builder.MacaKVCacheConfigBuilder"
 
     _enum = PlatformEnum.OOT
@@ -347,6 +365,11 @@ class MacaPlatformBase(Platform):
                 "vllm::mx_sparse_attn_indexer_int8"
             )
             compilation_config._attention_ops.append("vllm::mx_deepseek_v4_attention")
+
+        if _is_step5(vllm_config):
+            from vllm_metax.models.step5.config import configure_step5
+
+            configure_step5(vllm_config)
 
         # -------------------------------------------------------
         # Disable cascade attention for Maca platform currently
@@ -753,6 +776,9 @@ class MacaPlatformBase(Platform):
         known_variables = envs.environment_variables.keys() | set(
             mx_envs.environment_variables
         )
+        from vllm_metax.models.step5.envs import environment_variables as step5_envs
+
+        known_variables |= step5_envs.keys()
         for name in os.environ:
             if name.startswith("VLLM_") and name not in known_variables:
                 if hard_fail:

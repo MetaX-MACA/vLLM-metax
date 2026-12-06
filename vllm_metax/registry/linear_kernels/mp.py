@@ -25,38 +25,6 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 import vllm_metax._custom_ops as mx_ops
 
 
-def _allocate_gptq_workspaces(
-    x_2d: torch.Tensor,
-    qweight: torch.Tensor,
-    weight_bits: int,
-    group_size: int,
-    desc_act: bool,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    perm_space = torch.empty(0, device=x_2d.device)
-    temp_space = torch.empty(0, device=x_2d.device)
-
-    if weight_bits not in (4, 8) and group_size not in (64, 128):
-        return perm_space, temp_space
-
-    if desc_act:
-        perm_space = torch.empty(
-            x_2d.shape[0],
-            x_2d.shape[1],
-            dtype=torch.float16,
-            device=x_2d.device,
-        )
-
-    if x_2d.dtype == torch.bfloat16:
-        temp_space = torch.zeros(
-            x_2d.shape[0],
-            qweight.shape[1],
-            dtype=torch.float32,
-            device=x_2d.device,
-        )
-
-    return perm_space, temp_space
-
-
 # This used for:
 #  - warmup in process_weights_after_loading
 #  - forward implement
@@ -75,26 +43,14 @@ def _apply_gptq_impl(
     reshaped_x = x.reshape(-1, x.shape[-1])
     out_shape = x.shape[:-1] + (qweight.shape[-1],)
 
-    perm_space, temp_space = _allocate_gptq_workspaces(
-        reshaped_x,
-        qweight,
-        weight_bits,
-        group_size,
-        desc_act,
-    )
-
     output = mx_ops.gptq_gemm(
         reshaped_x,
         qweight,
         qzeros,
         scales,
-        g_idx,
         use_exllama,
+        False,  # use_v2_format
         weight_bits,
-        group_size,
-        perm_space,
-        temp_space,
-        reshaped_x.dtype == torch.bfloat16,
     )
 
     if bias is not None:

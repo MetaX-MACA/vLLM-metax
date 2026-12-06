@@ -149,6 +149,12 @@ class Qwen4ExpQSAMetadataBuilder(FlashAttentionMetadataBuilder):
     _cudagraph_support = AttentionCGSupport.UNIFORM_BATCH
     requires_block_table_width: ClassVar[bool] = True
 
+    def _is_kernel_block_size_supported(self) -> bool:
+        # QSA consumes manager pages directly in its own Triton kernels and does
+        # not run FA paged attention over the KV cache; the advertised supported
+        # block-size surface is MultipleOf(16), not power-of-two only.
+        return self.block_size is None or self.block_size % 16 == 0
+
     def __init__(
         self,
         kv_cache_spec: AttentionSpec,

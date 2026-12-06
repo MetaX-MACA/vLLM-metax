@@ -15,4 +15,6 @@
 from . import joyai  # noqa: F401
 from . import kimi_k3  # noqa: F401
 from . import qwen  # noqa: F401
+from . import step5_handoff  # noqa: F401
+from . import step5_summary_cache  # noqa: F401
 from . import telechat3  # noqa: F401

@@ -4,6 +4,24 @@
 from vllm import ModelRegistry
 
 
+def _register_hy_v4_configs() -> None:
+    """Register HY V4 configs before any checkpoint config is parsed."""
+    from vllm.transformers_utils.config import _CONFIG_REGISTRY
+
+    from vllm_metax.models.hy_v4.config import (
+        HYV4Config,
+        HYV4VLConfig,
+        HYV4VLVisionConfig,
+    )
+
+    _CONFIG_REGISTRY["hy_v4"] = HYV4Config
+    _CONFIG_REGISTRY["hy_v4_vl"] = HYV4VLConfig
+    _CONFIG_REGISTRY["hy_v4_vl_vision"] = HYV4VLVisionConfig
+
+
+_register_hy_v4_configs()
+
+
 def register_model():
     ModelRegistry.register_model(
         "CosyVoice2ForCausalLM",
@@ -56,6 +74,11 @@ def register_model():
     )
 
     ModelRegistry.register_model(
+        "Step5ForCausalLM", "vllm_metax.models.step5:Step5ForCausalLM"
+    )
+    ModelRegistry.register_model("Step5MTP", "vllm_metax.models.step5:Step5MTP")
+
+    ModelRegistry.register_model(
         "Qwen4ExpForCausalLM", "vllm_metax.models.qwen4_exp:Qwen4ExpForCausalLM"
     )
 
@@ -91,6 +114,21 @@ def register_model():
     ModelRegistry.register_model(
         "Glm5NextForConditionalGeneration",
         "vllm_metax.models.glm5next:Glm5NextForConditionalGeneration",
+    )
+
+    ModelRegistry.register_model(
+        "Glm5NextMTPModel",
+        "vllm_metax.models.glm5next:Glm5NextMTP",
+    )
+
+    ModelRegistry.register_model(
+        "HYV4ForCausalLM",
+        "vllm_metax.models.hy_v4:HYV4ForCausalLM",
+    )
+
+    ModelRegistry.register_model(
+        "HYV4VLForConditionalGeneration",
+        "vllm_metax.models.hy_v4:HYV4VLForConditionalGeneration",
     )
 
     # NOTE(metax): Own the complete NVIDIA-derived MiniMax model and draft paths.

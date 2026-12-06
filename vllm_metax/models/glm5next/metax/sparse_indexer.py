@@ -43,16 +43,15 @@ from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
 from vllm.v1.worker.workspace import current_workspace_manager
 from vllm_metax.models.glm5next.metax.kpool_bf16 import (
     kpool_compress_insert_bf16,
-    kpool_decode_update_and_maybe_write_cache_bf16,
 )
 from vllm_metax.models.glm5next.metax.kpool_int8 import (
     kpool_compress_insert_int8,
-    kpool_decode_update_and_maybe_write_cache_int8,
 )
 from vllm_metax.models.glm5next.metax.utils import (
     gather_paged_k_bf16,
     _mqa_logits_by_dtype,
     _paged_mqa_logits_by_dtype,
+    kpool_decode_update,
 )
 
 if current_platform.is_cuda_alike():
@@ -562,7 +561,7 @@ def sparse_attn_indexer_kpool(
             # Paged tail cache replaces the transient _DECODE_TAIL ring. Group
             # the tail group's token-granular slot_mapping per-request, mirroring
             # dec_slot / dec_pos, so the kernel gets each request's current-token
-            # tail slot (block * kpool + pos % kpool).
+            # tail slot (block * ring_size + pos % ring_size).
             if tail_meta is not None:
                 assert isinstance(tail_meta, DeepseekV32IndexerMetadata)
             if tail_meta is None or tail_kv_cache is None:
@@ -587,20 +586,7 @@ def sparse_attn_indexer_kpool(
                 # provided. Inputs are already grouped per request (uniform:
                 # view; non-uniform: _scatter_decode_tokens_by_request padded to
                 # [B, lmax]) — no per-token .contiguous() copies needed.
-                if use_bf16_cache:
-                    kpool_decode_update_and_maybe_write_cache_impl = (
-                        kpool_decode_update_and_maybe_write_cache_bf16
-                    )
-                elif use_int8_cache:
-                    kpool_decode_update_and_maybe_write_cache_impl = (
-                        kpool_decode_update_and_maybe_write_cache_int8
-                    )
-                else:
-                    kpool_decode_update_and_maybe_write_cache_impl = (
-                        kpool_ops.kpool_decode_update_and_maybe_write_cache_batched
-                    )
-
-                kpool_decode_update_and_maybe_write_cache_impl(
+                kpool_decode_update(
                     kv_cache_raw,
                     tail_kv_cache,
                     dec_tail_slot,
@@ -611,7 +597,8 @@ def sparse_attn_indexer_kpool(
                     dec_pos,
                     index_kpool,
                     head_dim,
-                    round_scale=(scale_fmt is not None),
+                    query_dtype=q_quant.dtype,
+                    round_fp8_scale=(scale_fmt is not None),
                 )
         if current_platform.is_cuda_alike() and _fill_short_decode_causal_indices(
             topk_indices_buffer,

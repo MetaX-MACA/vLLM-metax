@@ -64,6 +64,10 @@ logits rounding remain active.
 - Producer/consumer units are: logical token position -> group boundary ->
   compressed row/block index -> physical page from block table -> BF16 row.
   Prefill, decode, mixed batches and MTP use the same explicit positions.
+- The paged selector uses MMA scoring for eligible BF16 request-contiguous
+  rows within its logits workspace budget. Set `VLLM_METAX_QSA_MMA_SCORE=0`
+  to use scalar scoring. The persistent top-k tile follows the logits width
+  up to 8192 columns and applies the same visibility and invalid-index rules.
 
 ## 6. Other execution contracts
 

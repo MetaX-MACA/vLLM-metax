@@ -13,7 +13,7 @@
 
 | Contract | Upstream CUDA | MACA C500 | Local implementation |
 | --- | --- | --- | --- |
-| Sparse indexer | CUDA FP8 index cache/top-k | BF16/INT8 local cache and top-k | local indexer and registry dispatch |
+| Sparse indexer | CUDA FP8 index cache/top-k | INT8 by default, explicitly selected BF16 or FP8 | local indexer and registry dispatch |
 | MLA | CUDA sparse MLA | Local MLA backends | local `deepseek_v2.py` with framework MLA |
 | MoE | Target CUDA methods | MetaX fused MoE dispatch | registry/MoE contracts |
 | Draft/index sharing | Target semantics | Explicit local indexer lifetime | local decoder/MTP |
@@ -34,16 +34,26 @@ No upstream concrete model inheritance or construction is permitted.
   active experts, one shared expert, and `index_topk=2048`.
 - Preserve target MLA, sparse indexer, DSA top-k, MoE/shared-expert mappings,
   PP/EP/TP ownership, and checkpoint loading.
-- C500 uses BF16/INT8; FP8/FP4 branches remain unverified.
+- The C500 indexer paths use INT8 and BF16
 
 ## 5. Attention and indexer cache
 
 - MLA K/V uses the runtime attention block size and config-derived 576
   semantic head dimensions where selected. Cache layouts remain framework
   `MLAAttentionSpec` layouts with allocator strides.
-- The indexer cache is 132 bytes per stored state: 128 BF16/INT8/FP8 payload
-  bytes according to the selected implementation plus one FP32 scale per
-  128 values.
+- The [shared indexer policy](AGENT.md) resolves `auto` to INT8.
+  Explicit BF16 stores 128 values directly (256 bytes per token) with no
+  scale. Explicit FP8 requires device and runtime FP8 support.
+- For INT8 and FP8, each token occupies 132 bytes. Each physical page
+  stores its 128-byte K vectors first and then its FP32 scales. The
+  writer and readers use the allocator page stride.
+- The local fused query path handles BF16 queries for the FP8 indexer
+  cache on supported devices, with query head width 128 and RoPE width 64.
+  The INT8 and BF16 cache formats use their separate query preparation.
+- The INT8 indexer quantizes each rotated Q head and folds its FP32 scale
+  into the scoring weights. The shared MACA indexer quantizes and inserts
+  rotated K by slot, skipping padding slots, before the INT8 prefill
+  gather or paged decode reads the values and scales.
 - `index_topk=2048` and `index_head_dim=128` for the bound sample. The top-k
   buffer retains `int32` token IDs and is reused by MTP when index sharing is
   enabled.
@@ -60,12 +70,13 @@ No upstream concrete model inheritance or construction is permitted.
 ## 7. Chip scope and validation
 
 - Bound sample: `GLM-5_2-W8A8-dummy-3layers`, TP1 dummy smoke.
-- Source acceptance covers import audit, registration, indexer/top-k geometry
-  and local dispatch.
+- The INT8 cache writer passed offline MACA compilation and Triton
+  interpretation for strided pages, padding slots and FP32 scales.
+  GPU write/gather and serving validation are pending.
 - Final acceptance requires normal-entry prefill, two-token decode,
   concurrent batches, and `tools/batched_test --infer`.
 
 ## 8. Open obligations
 
 - Final model evidence is recorded in validation.
-- Validate FP8/FP4 indexer/cache variants only on supported hardware.
+- Validate the FP8 indexer on supported hardware.

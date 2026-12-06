@@ -21,6 +21,9 @@ from . import mrv2_hwq_balancing  # noqa: F401
 
 from vllm_metax import envs as mx_envs
 
+if mx_envs.MACA_VLLM_ENABLE_FP32_ROUTER_GEMV:
+    from . import fp32_router_gemv  # noqa: F401
+
 if mx_envs.VLLM_METAX_MOONCAKE_EARLY_READY:
     from . import mooncake_early_ready_loader  # noqa: F401
 

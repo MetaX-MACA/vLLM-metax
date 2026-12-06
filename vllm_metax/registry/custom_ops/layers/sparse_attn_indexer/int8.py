@@ -11,6 +11,7 @@ from vllm.config import CUDAGraphMode
 from vllm.distributed import get_pcp_group
 from vllm.forward_context import get_forward_context
 from vllm.platforms import current_platform
+from vllm.triton_utils import tl, triton
 
 from vllm_metax.utils.deep_gemm import (
     int8_mqa_logits,
@@ -26,6 +27,7 @@ from vllm_metax.v1.attention.backends.mla.indexer import (
     DeepseekV32IndexerMetadata,
 )
 from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
+from vllm.v1.attention.ops.pcp import maybe_gather_indexer_k
 from vllm.v1.worker.workspace import current_workspace_manager
 from vllm.model_executor.layers.sparse_attn_indexer import (
     kv_cache_as_quant_view,
@@ -43,6 +45,36 @@ from vllm.model_executor.layers.indexer_topk import (
     RADIX_TOPK_WORKSPACE_SIZE,
     get_indexer_topk,
 )
+
+
+@triton.jit
+def _store_indexer_k_int8_kernel(
+    k_ptr,
+    cache_ptr,
+    slots_ptr,
+    k_row_stride: tl.constexpr,
+    k_dim_stride: tl.constexpr,
+    page_stride: tl.constexpr,
+    page_size: tl.constexpr,
+    head_dim: tl.constexpr,
+):
+    row = tl.program_id(0)
+    slot = tl.load(slots_ptr + row)
+    if slot < 0:
+        return
+
+    dims = tl.arange(0, head_dim)
+    k = tl.load(k_ptr + row * k_row_stride + dims * k_dim_stride).to(tl.float32)
+    scale = tl.maximum(tl.max(tl.abs(k), axis=0), 1e-10) / 127.0
+    scaled = k / scale
+    rounded = scaled + tl.where(scaled >= 0, 0.5, -0.5)
+    k_int8 = tl.clamp(rounded, -127, 127).to(tl.int8)
+    page = cache_ptr + (slot // page_size).to(tl.int64) * page_stride
+    slot_in_page = slot % page_size
+    # The paged and gather readers expect all K values before all FP32 scales.
+    tl.store(page + slot_in_page * head_dim + dims, k_int8.to(tl.uint8, bitcast=True))
+    scales = (page + page_size * head_dim).to(tl.pointer_type(tl.float32))
+    tl.store(scales + slot_in_page, scale)
 
 
 def _gather_workspace_shapes_int8(
@@ -182,9 +214,29 @@ def sparse_attn_indexer_int8(
 
     if not skip_k_cache_insert:
         assert k is not None, "must set skip_k_cache_insert=True for k is None"
-        raise NotImplementedError(
-            "Unfused INT8 indexer cache insertion is not supported"
+        assert not use_fp4_cache, "Unfused FP4 insert is not supported"
+        assert k.shape[-1] == quant_block_size == head_dim == 128
+        assert kv_cache.dtype == torch.uint8 and kv_cache.shape[-1] == head_dim + 4
+        k, cache_slots = maybe_gather_indexer_k(
+            k,
+            slot_mapping,
+            num_decode_tokens,
+            use_pcp,
+            pcp_shard_decode_requests=pcp_shard_decode_requests,
         )
+        assert k.shape[0] == cache_slots.numel()
+        if cache_slots.numel() > 0:
+            _store_indexer_k_int8_kernel[(cache_slots.numel(),)](
+                k,
+                kv_cache,
+                cache_slots.contiguous(),
+                k.stride(0),
+                k.stride(1),
+                kv_cache.stride(0),
+                kv_cache.shape[1],
+                head_dim,
+                num_warps=1,
+            )
 
     # The indexer and main MLA may classify the same short extend differently
     # because they use independent decode thresholds. Only the main MLA route
@@ -531,7 +583,7 @@ def sparse_attn_indexer_int8_fake(
 direct_register_custom_op(
     op_name="mx_sparse_attn_indexer_int8",
     op_func=sparse_attn_indexer_int8,
-    mutates_args=["topk_indices_buffer", "candidate_blocks"],
+    mutates_args=["kv_cache", "topk_indices_buffer", "candidate_blocks"],
     fake_impl=sparse_attn_indexer_int8_fake,
     dispatch_key=current_platform.dispatch_key,
 )

@@ -121,3 +121,116 @@ class MacaCommunicator(CudaCommunicator):
             + (self.world_size * input_size[dim],)
             + input_size[dim + 1 :]
         )
+
+    def all_gatherv(self, input_, dim=0, sizes=None):
+        import os
+
+        import torch
+        import torch.distributed as dist
+
+        if (
+            os.getenv("METAX_MCCL_AGV_SAFE", "1") != "1"
+            or not isinstance(input_, list)
+            or not input_
+            or dim != 0
+            or sizes is None
+            or len(set(sizes)) <= 1
+            or torch.cuda.is_current_stream_capturing()
+        ):
+            return super().all_gatherv(input_, dim=dim, sizes=sizes)
+
+        comm = self.pynccl_comm
+        cpu_group = self.cpu_group
+        sizes = tuple(int(n) for n in sizes)
+        world_size = len(sizes)
+        rank = dist.get_rank(cpu_group)
+        max_size = max(sizes)
+
+        assert comm is not None and not comm.disabled
+        assert dist.get_backend(cpu_group) == "gloo"
+        assert dist.get_world_size(cpu_group) == world_size
+        assert all(n >= 0 for n in sizes)
+        assert max_size > 0
+
+        trace = os.getenv("METAX_MCCL_AGV_TRACE", "0") == "1"
+        outputs = []
+
+        def emit(stage, idx):
+            if trace:
+                print(
+                    f"METAX_AGV4_{stage} pid={os.getpid()} "
+                    f"rank={rank} idx={idx} sizes={sizes}",
+                    flush=True,
+                )
+
+        for idx, inp in enumerate(input_):
+            emit("PRE_SYNC_BEGIN", idx)
+
+            torch.cuda.synchronize(inp.device)
+
+            emit("PRE_SYNC_DONE", idx)
+
+            local_meta = (
+                idx,
+                tuple(inp.shape),
+                str(inp.dtype),
+                sizes,
+            )
+
+            all_meta = [None] * world_size
+
+            dist.all_gather_object(
+                all_meta,
+                local_meta,
+                group=cpu_group,
+            )
+
+            for r, meta in enumerate(all_meta):
+                assert meta is not None
+                assert meta[0] == idx, all_meta
+                assert meta[1][0] == sizes[r], all_meta
+                assert meta[1][1:] == tuple(inp.shape[1:]), all_meta
+                assert meta[2] == str(inp.dtype), all_meta
+                assert meta[3] == sizes, all_meta
+
+            emit("METADATA_MATCH", idx)
+
+            local_size = inp.shape[0]
+            assert local_size == sizes[rank]
+
+            if local_size == max_size:
+                padded = inp.contiguous()
+            else:
+                padded = torch.zeros(
+                    (max_size, *inp.shape[1:]),
+                    dtype=inp.dtype,
+                    device=inp.device,
+                )
+                padded[:local_size].copy_(inp)
+
+            gathered = torch.empty(
+                (world_size * max_size, *inp.shape[1:]),
+                dtype=inp.dtype,
+                device=inp.device,
+            )
+
+            emit("BEGIN", idx)
+
+            comm.all_gather(gathered, padded)
+
+            emit("SUBMITTED", idx)
+
+            torch.cuda.current_stream(inp.device).synchronize()
+
+            emit("COMPLETED", idx)
+
+            gathered = gathered.reshape(world_size, max_size, *inp.shape[1:])
+
+            outputs.append(
+                torch.cat(
+                    [gathered[r, :n] for r, n in enumerate(sizes)],
+                    dim=0,
+                )
+            )
+
+        return outputs

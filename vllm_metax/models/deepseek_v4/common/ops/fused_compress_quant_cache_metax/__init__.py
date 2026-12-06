@@ -25,6 +25,7 @@ from vllm_metax.models.deepseek_v4.common.ops.fused_compress_quant_cache import 
     _fused_kv_compress_norm_rope_insert_indexer_attn,
     _fused_kv_compress_norm_rope_insert_indexer_mxfp4_attn,
 )
+from vllm.utils.deep_gemm import mqa_logits_use_mx_scales
 from vllm.triton_utils import triton
 from vllm.utils.math_utils import round_up
 
@@ -395,6 +396,8 @@ class FusedKVCompressNormRopeInsertIndexerTritonKernel(
         max_kwargs = (
             {"INT8_MAX": numeric_max} if use_int8_cache else {"FP8_MAX": numeric_max}
         )
+        if kernel is _fused_kv_compress_norm_rope_insert_indexer_attn:
+            max_kwargs["MX_SCALE"] = not use_fp4_cache and mqa_logits_use_mx_scales()
         return (num_actual,), dict(
             kernel=kernel,
             state_cache_stride0=state_cache.stride(0),

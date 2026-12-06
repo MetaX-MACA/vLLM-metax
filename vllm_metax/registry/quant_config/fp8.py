@@ -51,6 +51,30 @@ logger = init_logger(__name__)
 
 @register_quantization_config("fp8")
 class MacaFp8Config(Fp8Config):
+    def _effective_store_dtype(self) -> str | None:
+        """Resolve the routed-expert checkpoint dtype.
+
+        Some checkpoints (e.g. HY4) declare ``expert_dtype`` in
+        ``quantization_config`` instead of the ``store_dtype`` key that
+        ``Fp8Config`` reads, and rely on the model layer to interpret it.
+        Resolve lazily: the config is built before ``set_current_vllm_config``.
+        """
+        if self.store_dtype is not None:
+            return self.store_dtype
+        try:
+            from vllm.config import get_current_vllm_config
+
+            hf_config = get_current_vllm_config().model_config.hf_config
+        except Exception:
+            return None
+        quant_config = getattr(hf_config, "quantization_config", None)
+        if not isinstance(quant_config, dict):
+            return None
+        expert_dtype = quant_config.get("expert_dtype")
+        if expert_dtype in ("mxfp4", "fp4"):
+            return "mxfp4"
+        return None
+
     def get_quant_method(
         self, layer: torch.nn.Module, prefix: str
     ) -> "QuantizeMethodBase | None":
@@ -80,8 +104,15 @@ class MacaFp8Config(Fp8Config):
 
             if uses_minimax_m3_mxfp4():
                 return MiniMaxM3Mxfp4MoEMethod(layer.moe_config)
-            if self.store_dtype == "mxfp4":
-                from vllm.model_executor.layers.quantization.mxfp4 import (
+            from vllm_metax.registry.quant_config.qwen3_5_mxfp4 import (
+                Qwen35Mxfp4MoEMethod,
+                uses_qwen35_mxfp4,
+            )
+
+            if uses_qwen35_mxfp4():
+                return Qwen35Mxfp4MoEMethod(layer.moe_config)
+            if self._effective_store_dtype() == "mxfp4":
+                from vllm_metax.registry.quant_config.mxfp4 import (
                     Mxfp4MoEMethod,
                 )
 
@@ -109,6 +140,14 @@ class Fp8MoEMethod(vllm_Fp8MoEMethod):
         # Set weight key and activation key for kernel compatibility
         if self.block_quant:
             assert self.weight_block_size is not None
+            # Qwen4Exp-FP8 等 block 分片不能被 block_n 整除时，auto 不会触发
+            # 上游 padding/refine。显式切到 deep_gemm，让它走非 auto 分支。
+            if (
+                self.moe.moe_backend == "auto"
+                and self.moe.intermediate_size_per_partition % self.weight_block_size[0]
+                != 0
+            ):
+                self.moe.moe_backend = "deep_gemm"
             # Adapt the checkpoint block shape to TP sharding before
             # building the weight key.
             self.moe_block_shape, self.weight_scale_refine = (

@@ -78,6 +78,9 @@ from vllm.model_executor.layers.quantization import QuantizationConfig
 from vllm.model_executor.layers.quantization.utils.fp8_utils import (
     per_token_group_quant_fp8,
 )
+from vllm.model_executor.layers.quantization.utils.int8_utils import (
+    per_token_group_quant_int8,
+)
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     GroupShape,
     scaled_dequantize,
@@ -723,29 +726,39 @@ class Indexer(nn.Module):
         self.k_norm = LayerNorm(self.head_dim, eps=1e-6, dtype=torch.float32)
         self.softmax_scale = self.head_dim**-0.5
 
-        self.scale_fmt = "ue8m0"
-        self.quant_block_size = 128  # TODO: get from config
+        self.indexer_kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype(
+            "int8"
+        )
+        if self.indexer_kv_dtype not in ("int8", "bf16", "fp8"):
+            raise ValueError(
+                "DeepSeek DSA indexer supports int8, bf16, and fp8 K caches on "
+                f"MetaX, got {self.indexer_kv_dtype!r}."
+            )
+        if self.indexer_kv_dtype == "fp8" and not current_platform.supports_fp8():
+            raise ValueError(
+                "DeepSeek DSA indexer requested an FP8 K cache, but this "
+                "MetaX device/runtime does not support FP8."
+            )
+
+        self.quant_block_size = 128
+        if self.indexer_kv_dtype == "int8" and self.head_dim != self.quant_block_size:
+            raise ValueError(
+                f"INT8 DeepSeek DSA indexer requires head_dim=128, got {self.head_dim}."
+            )
+        self.scale_fmt = "int8" if self.indexer_kv_dtype == "int8" else "ue8m0"
         self.topk_indices_buffer = topk_indices_buffer
 
-        # NOTE(MetaX): Unlike upstream's always-FP8 indexer cache, MACA uses
-        # BF16 for "auto" because FP8 is optional here. Keep Q and K layouts
-        # paired; revisit when FP8 is supported on all target devices.
         assert cache_config is not None
-        if vllm_config.attention_config.indexer_kv_dtype == "fp8":
-            self.k_cache = DeepseekV32IndexerCache(
-                head_dim=self.head_dim + self.head_dim // self.quant_block_size * 4,
-                dtype=torch.uint8,
-                prefix=f"{prefix}.k_cache",
-                cache_config=cache_config,
-            )
-        else:
-            # Use bfloat16 for keys, adjust head_dim accordingly
-            self.k_cache = DeepseekV32IndexerCache(
-                head_dim=self.head_dim,
-                dtype=torch.bfloat16,
-                prefix=f"{prefix}.k_cache",
-                cache_config=cache_config,
-            )
+        quantized_cache = self.indexer_kv_dtype in ("int8", "fp8")
+        cache_head_dim = self.head_dim
+        if quantized_cache:
+            cache_head_dim += self.head_dim // self.quant_block_size * 4
+        self.k_cache = DeepseekV32IndexerCache(
+            head_dim=cache_head_dim,
+            dtype=torch.uint8 if quantized_cache else torch.bfloat16,
+            prefix=f"{prefix}.k_cache",
+            cache_config=cache_config,
+        )
         self.max_model_len = vllm_config.model_config.max_model_len
         self.prefix = prefix
         from vllm.v1.attention.backends.mla.indexer import get_max_prefill_buffer_size
@@ -765,7 +778,8 @@ class Indexer(nn.Module):
         self.is_inplace_rope = is_inplace_rope
         self.n_head_scale = self.n_head**-0.5
         self.use_fused_indexer_q = (
-            current_platform.is_cuda()
+            self.indexer_kv_dtype == "fp8"
+            and current_platform.is_maca()
             and self.quant_block_size == self.head_dim
             and self.head_dim == 128
             and self.rope_dim == 64
@@ -850,7 +864,7 @@ class Indexer(nn.Module):
             # `k_pe` is [num_tokens, rope_dim] (MQA).
             k = torch.cat([k_pe, k_nope], dim=-1)
 
-        if self.vllm_config.attention_config.indexer_kv_dtype == "fp8":
+        if self.indexer_kv_dtype == "fp8":
             # we only quant q here since k quant is fused with cache insertion
             q = q.view(-1, self.head_dim)
             q_fp8, q_scale = per_token_group_quant_fp8(
@@ -863,6 +877,16 @@ class Indexer(nn.Module):
             q_scale = q_scale.view(-1, self.n_head)
 
             q_input = q_fp8
+        elif self.indexer_kv_dtype == "int8":
+            # mcoplib's per_token_group_quant_8bit requires a 2D scale output;
+            # flatten [tokens, heads, head_dim] to [tokens*heads, head_dim]
+            # before quantizing, then restore the head layout.
+            q = q.reshape(-1, self.head_dim)
+            q_input, q_scale = per_token_group_quant_int8(
+                q.contiguous(), self.quant_block_size
+            )
+            q_input = q_input.view(-1, self.n_head, self.head_dim)
+            q_scale = q_scale.reshape(-1, self.n_head)
         else:
             # bf16 for q, no scale needed
             q = q.view(-1, self.n_head, self.head_dim)
