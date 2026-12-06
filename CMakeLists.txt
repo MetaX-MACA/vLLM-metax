@@ -204,6 +204,42 @@ if(VLLM_GPU_LANG STREQUAL "CUDA")
     WITH_SOABI)
 endif()
 
+# Keep this opt-in kernel independent of the mcoplib provider.
+if(USE_MACA AND VLLM_GPU_LANG STREQUAL "CUDA")
+  find_program(GEMMA_RMSNORM_WAVE64_MXCC mxcc
+    HINTS "$ENV{MACA_CLANG_PATH}" "${MACA_PATH}/mxgpu_llvm/bin" "${MACA_PATH}/bin"
+    REQUIRED)
+  find_library(MACA_RUNTIME_LIBRARY mcruntime
+    HINTS "${MACA_PATH}/lib" "${MACA_PATH}/lib64" REQUIRED)
+
+  # Compile native MACA separately from the host-side Torch binding.
+  set(GEMMA_RMSNORM_WAVE64_SRC
+    "${CMAKE_CURRENT_SOURCE_DIR}/csrc/libtorch_stable/gemma_rmsnorm_wave64.cu")
+  set(GEMMA_RMSNORM_WAVE64_OBJ "${CMAKE_CURRENT_BINARY_DIR}/gemma_rmsnorm_wave64_kernel.o")
+  add_custom_command(
+    OUTPUT "${GEMMA_RMSNORM_WAVE64_OBJ}"
+    COMMAND "${GEMMA_RMSNORM_WAVE64_MXCC}" -x maca -offload-arch xcore1000
+            --maca-path=${MACA_PATH} -std=c++17 -O3 -ffp-contract=off -fPIC
+            -I${MACA_PATH}/include -I${MACA_PATH}/include/mcr
+            -c "${GEMMA_RMSNORM_WAVE64_SRC}" -o "${GEMMA_RMSNORM_WAVE64_OBJ}"
+    DEPENDS "${GEMMA_RMSNORM_WAVE64_SRC}"
+    VERBATIM)
+  set_source_files_properties("${GEMMA_RMSNORM_WAVE64_OBJ}" PROPERTIES
+    GENERATED TRUE EXTERNAL_OBJECT TRUE)
+
+  define_gpu_extension_target(
+    _C_gemma_rmsnorm_wave64
+    DESTINATION vllm_metax
+    LANGUAGE CXX
+    SOURCES csrc/libtorch_stable/gemma_rmsnorm_wave64.cpp "${GEMMA_RMSNORM_WAVE64_OBJ}"
+    INCLUDE_DIRECTORIES "${MACA_PATH}/include" "${MACA_PATH}/include/mcr"
+    LIBRARIES "${MACA_RUNTIME_LIBRARY}"
+    USE_SABI 3
+    WITH_SOABI)
+  target_compile_definitions(_C_gemma_rmsnorm_wave64 PRIVATE
+    TORCH_TARGET_VERSION=0x020A000000000000ULL USE_CUDA)
+endif()
+
 #
 # _C_stable_libtorch extension (ops registered via STABLE_TORCH_LIBRARY)
 #
