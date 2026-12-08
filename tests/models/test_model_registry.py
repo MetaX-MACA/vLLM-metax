@@ -52,6 +52,11 @@ EXPECTED_REGISTRATIONS = {
         "vllm_metax.models.glm5next",
         "Glm5NextForConditionalGeneration",
     ),
+    "HYV4ForCausalLM": ("vllm_metax.models.hy_v4", "HYV4ForCausalLM"),
+    "HYV4VLForConditionalGeneration": (
+        "vllm_metax.models.hy_v4",
+        "HYV4VLForConditionalGeneration",
+    ),
     "MiniMaxM3SparseForCausalLM": (
         "vllm_metax.models.minimax_m3",
         "MiniMaxM3SparseForCausalLM",
@@ -112,6 +117,7 @@ def test_registration_function_is_idempotent_for_plugin_paths():
         "vllm_metax.models.deepseek_v4",
         "vllm_metax.models.deepseek_v41",
         "vllm_metax.models.glm5next",
+        "vllm_metax.models.hy_v4",
         "vllm_metax.models.minimax_m3",
         "vllm_metax.models.qwen4_exp",
     ],
@@ -119,3 +125,20 @@ def test_registration_function_is_idempotent_for_plugin_paths():
 def test_plugin_model_package_imports(module_name):
     module = importlib.import_module(module_name)
     assert module.__file__.startswith(str(vllm_metax.models.__file__).rsplit("/", 1)[0])
+
+
+def test_hy_v4_config_registrations():
+    from vllm.transformers_utils.config import _CONFIG_REGISTRY
+
+    from vllm_metax.models.hy_v4.config import (
+        HYV4Config,
+        HYV4VLConfig,
+        HYV4VLVisionConfig,
+    )
+
+    assert _CONFIG_REGISTRY["hy_v4"] is HYV4Config
+    assert _CONFIG_REGISTRY["hy_v4_vl"] is HYV4VLConfig
+    assert _CONFIG_REGISTRY["hy_v4_vl_vision"] is HYV4VLVisionConfig
+    assert {"mrope_section", "mrope_interleaved"} <= set(
+        HYV4Config.ignore_keys_at_rope_validation
+    )
