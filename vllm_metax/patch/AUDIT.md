@@ -74,6 +74,24 @@ templates are not imported by the activation chain.
 | `enhancement/performance/grouped_topk_router.py`: `GroupedTopKRouter._compute_routing` | **Update; retain MetaX dispatch.** Preserve target `model_executor/layers/fused_moe/router/grouped_topk_router.py` scoring/bias/scaling behavior around the MACA fused/SGL/fallback routes. SGL requires precompiled kernels: `USE_PRECOMPILED_KERNEL=0` with the SGL preference enabled uses native grouped-topk, since source mode does not load `mcoplib.sgl_kernel`. Apply target skip-padding semantics when enabled: padding rows receive zero weights and expert IDs -1. Remove when native router extension points support these MetaX kernels. Source-mode sigmoid routing, bias, scaling, patch binding and graph replay have scoped GPU component diagnostics in `../../.metax-upgrade/setup-preview/csrc-upgrade/`; formal whole-tree acceptance remains pending concurrent model edits. Precompiled SGL numerics and full MoE model execution remain separate obligations. |
 | `enhancement/performance/gumbel_sample.py`: `Sampler._sample_random` | **Update; conditional activation.** Forward v0.33's `has_topp_only_rows` argument to `apply_top_k_top_p`, preserving sequence-length and fused-sampler branches. MCOPLIB receives `all_greedy=True` only when all selected temperatures are zero. Only attempt the optional MCOPLIB import when `USE_PRECOMPILED_KERNEL=1`; source mode leaves the upstream sampler installed without loading MCOPLIB. If `mcoplib.triton_gumbel_sample` cannot be imported, leave the upstream sampler installed. Remove when native sampling supports the equivalent MetaX kernel. The approved source-mode component set lacks this optional MCOPLIB module; fallback execution is not optimized-sampler validation. |
 
+### Single-client in-flight routing
+
+`enhancement/performance/single_client_inflight_lb.py` replaces
+`vllm.v1.engine.core_client.DPLBAsyncMPClient.get_core_engine_for_request(self,
+request: EngineCoreRequest) -> EngineIdentity`. **Retain opt-in policy:** the
+v0.33.0 implementation has exact `engine_inflight` tracking but no routing-policy
+extension point. An older coordinator snapshot can mask a newly freed slot.
+`performance/__init__.py` activates the class-method patch; callers resolve the
+replacement on the shared class. The captured original handles disabled and
+multi-client calls unchanged. The enabled single-client path changes only the
+base score to `inflight`, preserving KV pressure, scan rotation, explicit ranks,
+pooling and streaming affinity, waiting-count updates and request bookkeeping.
+No module alias rebinding is required for this instance method. Remove when
+upstream provides equivalent scoring or a supported policy hook.
+`tests/patch/test_single_client_inflight_lb.py` checks the installed binding,
+stale snapshots, delegation, KV penalties, affinity, ties and completion tracking.
+These component checks do not establish serving throughput or model correctness.
+
 ## Model patches
 
 Model ownership takes priority over bugfix/enhancement/performance intent.

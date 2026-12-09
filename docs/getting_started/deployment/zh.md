@@ -83,6 +83,13 @@ export PATH="${MACA_PATH}/mxgpu_llvm/bin:${MACA_PATH}/bin:${CUCC_PATH}/tools:${C
 export LD_LIBRARY_PATH="${MACA_PATH}/lib:${MACA_PATH}/ompi/lib:${MACA_PATH}/mxgpu_llvm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 ```
 
+### 可选的内部 DP 负载均衡
+
+`VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB` 默认为 `0`（关闭）。在启动服务前设置为
+`1`，可在单个 API frontend 向多个 DP 引擎分发请求时，使用各引擎精确的 in-flight
+请求数作为基础负载分数。仅精确值 `1` 启用。KV-cache 等待队列惩罚仍然生效；显式 DP
+rank、pooling 亲和性和流式会话亲和性保持不变。多个 frontend 或关闭开关时沿用上游评分。
+
 ## 7. 多进程与多节点配置
 
 ### 7.1. 多进程共享 GPU

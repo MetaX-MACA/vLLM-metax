@@ -83,6 +83,15 @@ export PATH="${MACA_PATH}/mxgpu_llvm/bin:${MACA_PATH}/bin:${CUCC_PATH}/tools:${C
 export LD_LIBRARY_PATH="${MACA_PATH}/lib:${MACA_PATH}/ompi/lib:${MACA_PATH}/mxgpu_llvm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 ```
 
+### Optional internal DP load balancing
+
+`VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB` defaults to `0` (disabled). Set it to
+`1` before starting the service to use exact per-engine in-flight request counts
+as the base load score when a single API frontend routes to multiple DP engines.
+Only the exact value `1` enables it. KV-cache waiting penalties still apply;
+explicit DP ranks, pooling affinity and streaming-session affinity are unchanged.
+Multiple frontends and disabled configurations retain upstream scoring.
+
 ## 7. Multiple processes and nodes
 
 ### 7.1. Share a GPU between processes

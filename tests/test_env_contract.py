@@ -17,6 +17,7 @@ import vllm_metax.envs as mx_envs
         ("VLLM_METAX_USE_FLASHINFER_SAMPLER", False),
         ("VLLM_METAX_DISABLE_ASYNC_OUTPUT", True),
         ("VLLM_METAX_ENABLE_MRV2_HWQ_BALANCING", False),
+        ("VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB", False),
         ("USE_VLLM_TRITON_EXPERT", False),
     ],
 )
@@ -30,9 +31,13 @@ def test_metax_environment_defaults(monkeypatch, name, default):
     ("value", "expected"),
     [("0", False), ("1", True), ("true", False), ("false", False)],
 )
-def test_exact_one_environment_parser(monkeypatch, value, expected):
-    monkeypatch.setenv("VLLM_METAX_ENABLE_MRV2_HWQ_BALANCING", value)
-    assert mx_envs.VLLM_METAX_ENABLE_MRV2_HWQ_BALANCING is expected
+@pytest.mark.parametrize(
+    "name",
+    ["VLLM_METAX_ENABLE_MRV2_HWQ_BALANCING", "VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB"],
+)
+def test_exact_one_environment_parser(monkeypatch, name, value, expected):
+    monkeypatch.setenv(name, value)
+    assert getattr(mx_envs, name) is expected
 
 
 @pytest.mark.parametrize("value", ["true", "false"])

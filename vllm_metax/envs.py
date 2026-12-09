@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     VLLM_METAX_SOURCE_PACKED_MOE: bool = False
     VLLM_METAX_NATIVE_MASKED_ACT: bool = False
     VLLM_METAX_MOONCAKE_EARLY_READY: bool = True
+    VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB: bool = False
 
 environment_variables: dict[str, Callable[[], Any]] = {
     # ================== Installation Time Env Vars ==================
@@ -125,6 +126,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # without waiting for the next batch metadata.
     "VLLM_METAX_MOONCAKE_EARLY_READY": lambda: bool(
         int(os.environ.get("VLLM_METAX_MOONCAKE_EARLY_READY", "1"))
+    ),
+    # Use exact in-flight base scores for internal DP routing with one frontend.
+    "VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB": lambda: (
+        os.environ.get("VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB", "0") == "1"
     ),
     # =================== Debug Env Vars ==================
     # if set, use vllm's fused_moe implementation instead of maca's one for debugging and comparison
