@@ -100,6 +100,7 @@ from vllm_metax.models.glm5next.common.multimodal import (
     Glm5NextProcessingInfo,
     Glm5NextVisionTransformer,
 )
+from vllm_metax.models.glm5next.common.quantization import MLA_PACKED_MODULES_MAPPING
 
 logger = init_logger(__name__)
 
@@ -1177,6 +1178,7 @@ class Glm5NextForConditionalGeneration(
     # would otherwise route the module to ``global_quant_config`` and mismatch
     # at load for mixed-precision Quark checkpoints.
     packed_modules_mapping = {
+        **MLA_PACKED_MODULES_MAPPING,
         "gate_up_proj": ["gate_proj", "up_proj"],
     }
 
