@@ -98,6 +98,22 @@ def synthetic_upstream_review(state):
     return {
         "base": base,
         "target": target,
+        "model_variants": [
+            {
+                "architecture": architecture,
+                "variant": "text",
+                "decision": "plugin",
+                "reason": "Exercise the registered synthetic entry",
+                "matrix_rows": {"models": ["text"]},
+            }
+            for architecture in sorted(
+                {
+                    name
+                    for sample in state.get("model_inventory", {}).values()
+                    for name in sample["architectures"]
+                }
+            )
+        ],
         "changes": [
             {
                 "feature": "Synthetic upstream snapshot",

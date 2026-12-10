@@ -60,8 +60,8 @@ file is source-ready before opening models; a skipped file is an incomplete fram
 
 ## Models, then removal-first patches
 
-[model-adaptation](../../model-adaptation/SKILL.md) owns every model, its local
-implementation dependencies and its model-directory spec. Follow its model mirror and
+[model-adaptation](../../model-adaptation/SKILL.md) owns the reviewed model variants and, for plugin-owned entries,
+their local implementation dependencies and model-directory specs. Follow its model mirror and
 shared API boundaries. New framework dependencies discovered here need a tracked repair
 and consumer recheck.
 

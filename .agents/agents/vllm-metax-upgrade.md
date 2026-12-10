@@ -19,7 +19,7 @@ latter still undergo the formal removal-first patch review.
 
 Before dispatching source edits, checkpoint the intended local baseline, including the
 disposition of existing staged/worktree changes. Freeze both upstream revisions. Own the
-upstream path inventory and feature-by-feature MACA decisions in `analysis-put`.
+upstream path inventory, model architecture and variant decisions, and feature-by-feature MACA decisions in `analysis-put`.
 Tie each decision to affected local files, the selected chip and kernel provider, and
 discriminating validation. Resolve missing decisions before opening source tasks.
 Require each domain to start from the complete target file, reapply justified MACA

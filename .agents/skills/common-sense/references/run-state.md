@@ -237,6 +237,8 @@ nonempty `framework_interfaces`, `cache_layout`, `quantization` observations; `e
 contains producer/consumer file paths and contract summaries; `cycles` gives file groups
 and coordinated strategies; `summary` records the review. Inspect all local model needs
 read-only here, before framework code changes. Additions require updating the plan.
+Full runs also record [architecture and variant decisions](tooling.md#model-architecture-decisions)
+against the upstream revisions and plugin registry.
 
 Use `checks-put --id TASK --file CHECKS.json` before local checks. The document has
 `changes` (api, dispatch, lifecycle, layout, quantization, indexing, numerics,
@@ -255,7 +257,10 @@ runtime dispatch evidence.
 `model-bind --file MODELS.json` accepts `{"models": [{"id": "tools/models/SAMPLE",
 "spec": "vllm_metax/models/FAMILY/SPEC.md", "matrix_rows": ["ROW"]}]}`. Each row
 identifies the matching `model_sample`, its actual `configuration.model_path`, and a
-source task with a current model review. Initialize/synchronize discovers all samples;
+source task with a current model review for local entries. For upstream-owned
+entries, replace `spec` with `upstream_architecture` in the binding. Each named row
+must match the reviewed upstream/shared decision and expected worker class.
+Initialize/synchronize discovers all samples;
 unbound samples prevent finish. `MODELS.json` and TODO expose results.
 
 `model-skip --id tools/models/SAMPLE --reason-code insufficient_gpus|insufficient_vram

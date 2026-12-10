@@ -680,6 +680,7 @@ def validate_task(state, task_id, *, require_evidence=True):
 
 def validate_finish(state):
     errors = _store().workflow.finish_issues(state)
+    errors.extend(_store().planning.capability_finish_issues(state))
     for task_id in state["tasks"]:
         errors.extend(task_id + ": " + error for error in validate_task(state, task_id))
     rows = _rows(state)
@@ -704,7 +705,7 @@ def validate_finish(state):
         if row["status"] == "supported" and state["inputs"]["mode"] == "full":
             required.update({"e2e", "batched_test"})
         if row.get("model_sample") and _store().model_coverage.valid_skip(
-            state, row["model_sample"]
+            state, row["model_sample"], row["id"]
         ):
             required -= _store().model_coverage.MODEL_KINDS
         for kind in sorted(required - kinds):

@@ -2,14 +2,16 @@
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Recorded dependency analysis and change-specific component obligations."""
 
+from copy import deepcopy
 from pathlib import Path
 import regex as re
 import subprocess
 
 if __package__:
-    from . import api_contracts
+    from . import api_contracts, model_variants
 else:
     import api_contracts
+    import model_variants
 
 NUMERICAL = {"layout", "quantization", "indexing", "numerics", "communication"}
 CHANGES = NUMERICAL | {"api", "dispatch", "lifecycle", "none"}
@@ -49,6 +51,148 @@ def _upstream_git(state, *args):
         raise ValueError(f"Cannot verify upstream review range: {exc}") from exc
 
 
+def _activation_issue(state, feature, record, final):
+    row_id = record.get("activation_row")
+    expected = record.get("dispatch")
+    if (
+        not isinstance(row_id, str)
+        or not row_id.strip()
+        or not isinstance(expected, dict)
+        or not expected
+    ):
+        return f"{feature}: declare the activation row and observable feature dispatch"
+    if not final:
+        return None
+    row = state.get("support_matrix", {}).get(row_id, {})
+    acceptance = _store().acceptance
+    if row.get("status") == "supported" and acceptance._matches(
+        expected, row.get("dispatch")
+    ):
+        for task_id in row["tasks"]:
+            for evidence in acceptance._current_evidence(state, task_id):
+                report = evidence.get("report", evidence.get("origins"))
+                if (
+                    evidence["kind"] in acceptance.REPORT_KINDS | {"contract"}
+                    and isinstance(report, dict)
+                    and acceptance._matches(expected, report.get("dispatch"))
+                ):
+                    return None
+    return f"{feature}: missing current feature dispatch evidence for {row_id}"
+
+
+def _keep_required(previous, current):
+    """A plan replacement must account for previously declared requirements."""
+    required = {
+        row["feature"]
+        for row in previous
+        if (row.get("capability") or {}).get("required") is True
+    }
+    for row in current:
+        record = row.get("capability") or {}
+        if record.get("required") is True or (
+            record.get("required") is False
+            and isinstance(record.get("scope_change"), str)
+            and record["scope_change"].strip()
+        ):
+            required.discard(row["feature"])
+    if required:
+        raise ValueError(
+            "Retain required capabilities or record the changed scope: "
+            + ", ".join(sorted(required))
+        )
+
+
+def capability_issues(state, rows, *, final=False):
+    """Validate feature dispositions without running candidate code."""
+    if not isinstance(rows, list):
+        return ["Capability decisions must be a list"]
+    errors = []
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or any(
+                not isinstance(row.get(field), str) or not row[field].strip()
+                for field in ("feature", "decision", "reason", "validation")
+            )
+            or row["decision"] not in UPSTREAM_DECISIONS
+        ):
+            errors.append(
+                "Each upstream change needs a feature, MACA decision, reason and validation"
+            )
+            continue
+        feature, decision = row["feature"], row["decision"]
+        record = row.get("capability")
+        if record is not None and (
+            not isinstance(record, dict) or type(record.get("required")) is not bool
+        ):
+            errors.append(f"{feature}: capability needs a boolean required field")
+            continue
+        if decision not in {"fallback", "reject", "unverified"}:
+            if record and record["required"]:
+                if decision == "out_of_scope":
+                    errors.append(f"{feature}: required capability marked out of scope")
+                else:
+                    issue = _activation_issue(state, feature, record, final)
+                    if issue:
+                        errors.append(issue)
+            continue
+        if (
+            not isinstance(record, dict)
+            or type(record.get("required")) is not bool
+            or any(
+                not isinstance(record.get(field), str) or not record[field].strip()
+                for field in ("primitive", "provider", "alternative")
+            )
+        ):
+            errors.append(
+                f"{feature}: record required scope, primitive, provider and alternative for {decision}"
+            )
+            continue
+        if final and record["required"]:
+            errors.append(f"{feature}: required capability remains {decision}")
+        if decision == "unverified":
+            continue
+        relative = record.get("evidence_file")
+        if (
+            not isinstance(relative, str)
+            or not relative.strip()
+            or Path(relative).is_absolute()
+        ):
+            errors.append(f"{feature}: supply a run-relative capability evidence file")
+            continue
+        root = Path(state["run_dir"]).resolve()
+        try:
+            path = (root / relative).resolve()
+            matches = (
+                path.is_relative_to(root)
+                and path.is_file()
+                and path.stat().st_size > 0
+                and _store().file_hash(path) == record.get("sha256")
+            )
+        except (OSError, RuntimeError, ValueError):
+            matches = False
+        if not matches:
+            errors.append(
+                f"{feature}: missing or changed capability evidence for {decision}"
+            )
+    return errors
+
+
+def capability_finish_issues(state):
+    if state["inputs"]["mode"] == "full":
+        review = (state.get("dependency_analysis") or {}).get("upstream_review", {})
+        return capability_issues(state, review.get("changes", []), final=True)
+    return [
+        f"{task_id}: {issue}"
+        for task_id, task in state["tasks"].items()
+        for issue in capability_issues(
+            state,
+            task.get("local_checks", {}).get("capability_decisions", []),
+            final=True,
+        )
+    ]
+
+
 def _validate_upstream_review(state, review):
     if not isinstance(review, dict):
         raise ValueError("Record upstream_review before starting a full upgrade")
@@ -82,22 +226,14 @@ def _validate_upstream_review(state, review):
         ).split("\0")
     ) - {""}
     rows = review.get("changes")
-    if not isinstance(rows, list):
-        raise ValueError("Upstream review needs a changes list")
+    issues = capability_issues(state, rows)
+    if issues:
+        raise ValueError("; ".join(issues))
+    previous = (state.get("dependency_analysis") or {}).get("upstream_review", {})
+    _keep_required(previous.get("changes", []), rows)
     inventory = state["inventory"]
     covered = set()
     for row in rows:
-        if (
-            not isinstance(row, dict)
-            or any(
-                not isinstance(row.get(field), str) or not row[field].strip()
-                for field in ("feature", "decision", "reason", "validation")
-            )
-            or row["decision"] not in UPSTREAM_DECISIONS
-        ):
-            raise ValueError(
-                "Each upstream change needs a feature, MACA decision, reason and validation"
-            )
         paths, local = row.get("paths"), row.get("local_files")
         if (
             not isinstance(paths, list)
@@ -116,6 +252,10 @@ def _validate_upstream_review(state, review):
         covered.update(paths)
     if missing := changed - covered:
         raise ValueError("Undecided upstream paths: " + ", ".join(sorted(missing)))
+
+    model_variants.validate_plan(
+        state, review, lambda *args: _upstream_git(state, *args)
+    )
 
 
 def put_analysis(state, document):
@@ -205,13 +345,15 @@ def put_analysis(state, document):
     # Retain history; expected source port edits do not invalidate the planning record.
     state.setdefault("analysis_history", []).append(state.get("dependency_analysis"))
     state["dependency_analysis"] = {
-        **document,
+        **deepcopy(document),
         "environment": state["environment"]["fingerprint"],
         "model_configs": {
             key: row["config_hash"]
             for key, row in state.get("model_inventory", {}).items()
         },
     }
+    if state["inputs"]["mode"] == "full":
+        state["dependency_analysis"]["upstream_review"].setdefault("model_variants", [])
     state["completed_at"] = None
 
 
@@ -226,6 +368,15 @@ def analysis_issues(state):
     review = document.get("upstream_review")
     if not review:
         return ["Record upstream changes and MACA decisions with analysis-put"]
+    if "model_variants" not in review and (
+        state.get("model_inventory")
+        or model_variants.PLUGIN_REGISTRY in state["inventory"]
+        or any(
+            set(change["paths"]) & set(model_variants.UPSTREAM_REGISTRIES)
+            for change in review["changes"]
+        )
+    ):
+        return ["Refresh model architecture decisions with analysis-put"]
     try:
         target = _upstream_git(state, "rev-parse", "--verify", "HEAD^{commit}").strip()
     except ValueError as exc:
@@ -270,6 +421,17 @@ def put_checks(state, task_id, document):
         )
     if not isinstance(document.get("reason"), str) or not document["reason"].strip():
         raise ValueError("Local check selection needs a reviewed reason")
+    if "capability_decisions" in document:
+        if state["inputs"]["mode"] == "full":
+            raise ValueError("Record full-run capability decisions in analysis-put")
+        issues = capability_issues(state, document["capability_decisions"])
+        if issues:
+            raise ValueError("; ".join(issues))
+    if state["inputs"]["mode"] != "full":
+        _keep_required(
+            (task.get("local_checks") or {}).get("capability_decisions", []),
+            document.get("capability_decisions", []),
+        )
     replacement_apis = api_contracts.definitions(task, document)
     required = {"static", "review"}
     if set(changes) - {"none"} or replacement_apis:
@@ -298,7 +460,7 @@ def put_checks(state, task_id, document):
     store = _store()
     store.invalidate(state, {task_id}, "Component check policy updated")
     task["local_checks"] = {
-        **document,
+        **deepcopy(document),
         "required": sorted(required),
         "environment": state["environment"]["fingerprint"],
     }

@@ -199,6 +199,186 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertIn("selected target revision", planning.analysis_issues(state)[0])
 
+    def test_full_feature_fallback_requires_current_probe_and_preserves_scope(self):
+        state = store.load(self.fixture.run)
+        state["inputs"]["mode"] = "full"
+        workflow.initialize(state)
+        workflow.register_task(state, "op", "framework")
+        review = fixtures.synthetic_upstream_review(state)
+        row = review["changes"][0]
+        row.update(
+            feature="HiSparse host-cache gather",
+            decision="fallback",
+            local_files=state["tasks"]["op"]["files"],
+            validation="Force eviction and verify a host miss, refill and reuse",
+        )
+        plan = {
+            "files": list(state["inventory"]),
+            "models": [],
+            "summary": "Review gather",
+            "upstream_review": review,
+            "edges": [],
+            "cycles": [],
+        }
+        with self.assertRaisesRegex(ValueError, "primitive, provider and alternative"):
+            planning.put_analysis(state, plan)
+        probe = self.fixture.run / "gather-probe.txt"
+        probe.write_text(
+            "Synthetic provider probe: synchronous refill succeeds; overlap unavailable."
+        )
+        record = {
+            "required": False,
+            "primitive": "async host row gather",
+            "provider": "synthetic provider v1",
+            "alternative": "synchronous refill",
+            "evidence_file": probe.name,
+            "sha256": store.file_hash(probe),
+        }
+        row["capability"] = record
+        planning.put_analysis(state, plan)
+        self.assertEqual(planning.capability_finish_issues(state), [])
+        probe.write_text("different probe")
+        self.assertTrue(
+            any(
+                "changed capability evidence" in issue
+                for issue in acceptance.validate_finish(state)
+            )
+        )
+        record.update(required=True, sha256=store.file_hash(probe))
+        planning.put_analysis(state, plan)
+        self.assertEqual(planning.analysis_issues(state), [])
+        self.assertTrue(
+            any(
+                "required capability remains fallback" in issue
+                for issue in acceptance.validate_finish(state)
+            )
+        )
+        row["decision"] = "adapt"
+        with self.assertRaisesRegex(ValueError, "declare the activation row"):
+            planning.put_analysis(state, plan)
+        record.update(activation_row="host-cache", dispatch={"host_cache_miss": True})
+        planning.put_analysis(state, plan)
+        self.assertTrue(
+            any(
+                "missing current feature dispatch" in issue
+                for issue in planning.capability_finish_issues(state)
+            )
+        )
+
+    def test_component_feature_distinguishes_missing_device_from_rejection(self):
+        state = store.load(self.fixture.run)
+        record = {
+            "required": True,
+            "primitive": "rank-local merge",
+            "provider": "target collective provider",
+            "alternative": "two-rank reference comparison",
+        }
+        row = {
+            "feature": "decode CP",
+            "decision": "unverified",
+            "reason": "Only one rank available",
+            "validation": "Check rank-local indices and the merge on an uneven partition",
+            "capability": record,
+        }
+        checks = {
+            "changes": ["communication"],
+            "reason": "DCP execution path",
+            "cases": ["uneven partition"],
+            "capability_decisions": [row],
+        }
+        planning.put_checks(state, "op", checks)
+        self.assertTrue(
+            any(
+                "required capability remains unverified" in issue
+                for issue in acceptance.validate_finish(state)
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "Retain required capabilities"):
+            planning.put_checks(state, "op", {**checks, "capability_decisions": []})
+        row["decision"] = "reject"
+        with self.assertRaisesRegex(ValueError, "evidence file"):
+            planning.put_checks(state, "op", checks)
+        row["decision"] = "unverified"
+        record.update(
+            required=False,
+            scope_change="Requested scope was narrowed to single-rank execution",
+        )
+        planning.put_checks(state, "op", checks)
+        self.assertEqual(planning.capability_finish_issues(state), [])
+
+    def test_registry_change_inside_one_file_needs_each_architecture(self):
+        state = store.load(self.fixture.run)
+        state["inputs"]["mode"] = "full"
+        workflow.initialize(state)
+        registry = self.fixture.vllm / "vllm/model_executor/models/registry.py"
+        registry.parent.mkdir(parents=True)
+        registry.write_text(
+            '_TEXT_GENERATION_MODELS = {"Old": ("a", "Old"), "Keep": ("a", "K")}\n'
+        )
+        prior = fixtures.synthetic_upstream_review(state)["target"]
+        registry.write_text(
+            '_TEXT_GENERATION_MODELS = {"New": ("a", "New"), "Keep": ("b", "K")}\n'
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                self.fixture.vllm,
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=a@b.test",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-qam",
+                "Change models",
+                "--no-gpg-sign",
+            ],
+            check=True,
+        )
+        review = fixtures.synthetic_upstream_review(state)
+        review.update(base=prior)
+        review["changes"][0]["paths"] = [str(registry.relative_to(self.fixture.vllm))]
+        plan = {
+            "files": list(state["inventory"]),
+            "models": [],
+            "edges": [],
+            "cycles": [],
+            "summary": "Review architecture changes",
+            "upstream_review": review,
+        }
+        with self.assertRaisesRegex(
+            ValueError, "Missing architecture decisions: Keep, New, Old"
+        ):
+            planning.put_analysis(state, plan)
+        review["model_variants"] = [
+            {
+                "architecture": arch,
+                "variant": "text",
+                "decision": decision,
+                "reason": "Synthetic migration",
+                "matrix_rows": rows,
+            }
+            for arch, decision, rows in [
+                ("Old", "retire", {}),
+                ("New", "upstream", {"new": ["text"]}),
+                ("Keep", "plugin", {"keep": ["regression"]}),
+            ]
+        ]
+        planning.put_analysis(state, plan)
+        self.assertEqual(planning.analysis_issues(state), [])
+        # A plugin-only alias can appear during implementation, after the initial review.
+        local = self.fixture.metax / "vllm_metax/models/__init__.py"
+        local.parent.mkdir(exist_ok=True)
+        local.write_text(
+            'ModelRegistry.register_model(model_arch="LocalAlias", model_cls="vllm_metax.models.a:K")'
+        )
+        self.assertIn(
+            "Refresh model architecture decisions: LocalAlias",
+            workflow.finish_issues(state),
+        )
+
     def test_declared_dependency_cycles_need_a_coordinated_strategy(self):
         state = store.load(self.fixture.run)
         state["inputs"]["mode"] = "full"
@@ -537,6 +717,9 @@ class BaselineCoverageTests(unittest.TestCase):
         state = store.load(self.run)
         row = state["support_matrix"]["models"]
         row["model_sample"] = self.key
+        row["dispatch"] = {
+            "model_classes": {"ExampleForCausalLM": "vllm_metax.models.example.Model"}
+        }
         row["configuration"] = {
             "model_path": str(self.fixture.metax / self.key),
             "load_format": "dummy",
@@ -560,6 +743,49 @@ class BaselineCoverageTests(unittest.TestCase):
             )
         )
         self.cli("model-bind", "--file", bindings)
+
+    def test_first_port_can_bind_upstream_sample_without_local_spec(self):
+        state = store.load(self.run)
+        plan_file = self.run / "analysis.json"
+        plan = json.loads(plan_file.read_text())
+        decision = plan["upstream_review"]["model_variants"][0]
+        decision["decision"] = "upstream"
+        plan_file.write_text(json.dumps(plan))
+        self.cli("analysis-put", "--file", plan_file)
+        key = "ExampleForCausalLM"
+        row = state["support_matrix"]["models"]
+        row.update(
+            model_sample=self.key,
+            dispatch={"model_classes": {key: "vllm.models.example.Example"}},
+        )
+        row["configuration"] = {"model_path": self.key, "validation_mode": "accuracy"}
+        matrix = self.run / "matrix.json"
+        matrix.write_text(json.dumps({"rows": list(state["support_matrix"].values())}))
+        self.cli("matrix-put", "--file", matrix)
+        bindings = self.run / "bindings.json"
+        bindings.write_text(
+            json.dumps(
+                {
+                    "models": [
+                        {
+                            "id": self.key,
+                            "upstream_architecture": key,
+                            "matrix_rows": ["models"],
+                        }
+                    ]
+                }
+            )
+        )
+        self.cli("model-bind", "--file", bindings)
+        state = store.load(self.run)
+        self.assertEqual(
+            state["model_inventory"][self.key]["upstream_architecture"], key
+        )
+        state["support_matrix"]["models"]["dispatch"] = {}
+        self.assertIn(
+            "Refresh upstream model binding: " + self.key,
+            model_coverage.finish_issues(state),
+        )
 
     def test_unbound_model_sample_blocks_completion(self):
         state = store.load(self.run)
@@ -605,7 +831,8 @@ class BaselineCoverageTests(unittest.TestCase):
             "Synthetic two-rank case cannot fit on one GPU",
         )
         state = store.load(self.run)
-        self.assertTrue(model_coverage.valid_skip(state, self.key))
+        self.assertTrue(model_coverage.valid_skip(state, self.key, "models"))
+        self.assertFalse(model_coverage.valid_skip(state, self.key, "another-variant"))
         self.assertFalse(
             {"e2e", "batched_test"} & set(store.missing_evidence(state, "models"))
         )

@@ -385,6 +385,85 @@ List a path in multiple decisions when it implements multiple reviewed changes. 
 behavior and hardware-unverified branches separate. Re-record the analysis when the
 upstream target changes.
 
+### Evidence for feature decisions
+
+Record each in-scope capability separately when behavior or support differs. In
+full runs use the existing `upstream_review.changes` rows in `analysis-put`.
+In a standalone component run put the affected rows in `capability_decisions`
+of the owning task's `checks-put` document. Component rows use the same feature,
+decision, reason and validation fields and inherit the task's file scope.
+
+Use a stable feature name that includes the configuration when decisions differ.
+For `fallback`, `reject` and `unverified`, include `capability` with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `required` | Boolean. True when delivering this specific behavior is within the agreed requirements on this configuration. |
+| `primitive` | Device operation or interface the target path depends on. |
+| `provider` | Selected chip and provider/API investigated, including the relevant version or symbol. |
+| `alternative` | MACA implementation, composition or port evaluated and its outcome, or the specific next probe for an unverified decision. |
+| `evidence_file`, `sha256` | For fallback or rejection, a nonempty run-relative artifact and its SHA-256. Save probe inputs, command, observed dispatch/result, or the exact SDK/hardware constraint and why it applies. |
+
+Use `validation` for the case that exposes bypassing the feature. Record the
+coverage limit and conditions for retry in `reason`. An equivalent MACA port that
+preserves the requested behavior is `adapt`. When only an optional optimization
+is missing, scope the fallback row to that optimization. A required missing
+feature stays open at `finish`, including when its baseline produces valid output.
+For an explicitly required feature implemented with `adapt` or `upstream`, retain
+`capability.required: true` and set `activation_row` and `dispatch` inside that
+object. For example, `{"required":true,"activation_row":"cp2","dispatch":{"cp_world_size":2,"cp_collective":"all_gather"}}`
+requires a supported row with those expectations and a current passing check
+whose observed dispatch matches. Choose fields that distinguish the feature from
+the baseline. Source or static-review evidence alone cannot close this claim.
+When the user changes the agreed requirement, retain its name and record the
+revised scope in `capability.scope_change` with `required: false`.
+
+Existing runs with older fallback
+records can attach evidence with the same planning command. The checker verifies
+declarations and artifact identity. Review the artifact's technical conclusion.
+
+### Model architecture decisions
+
+In a full run, include `model_variants` under `upstream_review`. Review the
+previous and target vLLM registries, the baseline MetaX registry and effective
+config/draft resolution. The CLI detects literal entries in the standard vLLM
+registry tables and plugin registration calls. It checks changed upstream
+bindings, plugin entries and baseline sample architectures. Supplement these
+with dynamic entries and changes behind stable names, including shared-model
+dependencies and newly selected branches. A family can have multiple variants
+under one architecture. Record a separate decision when the outcome differs.
+
+```json
+{
+  "model_variants": [
+    {
+      "architecture": "ExampleForCausalLM",
+      "variant": "compressed cache decode",
+      "decision": "upstream",
+      "reason": "The selected upstream decoder reaches the installed MACA cache backend.",
+      "matrix_rows": {"example-bf16": ["decode-across-page"]}
+    }
+  ]
+}
+```
+
+Use `plugin` for local model ownership, `upstream` for an existing compatible
+upstream path, and `shared` for an upstream model requiring shared plugin
+repairs. Each supported configuration names its planned support row and
+discriminating batched case IDs. Set the row's `dispatch.model_classes` to a map
+from architecture to fully qualified class, and include the expected MACA backend
+in dispatch. Record actual values in the worker report. Matrix rows can be
+populated after planning. A production run needs current evidence for the named
+cases at finish, subject to the existing sample resource-skip rules.
+
+For `reject`, bind an unsupported row with `configuration.architecture` and an
+empty case list. Its normal rejection evidence applies. For `retire`,
+`out_of_scope` and `unverified`, explain the disposition and omit matrix rows.
+Record unverified hardware coverage with its existing coverage record. When
+resuming an older plan, supply the reviewed decisions through `analysis-put`.
+
+### Component and model evidence
+
 Use `checks-put --id TASK --file CHECKS.json` before local checks. The document has
 `changes` (api, dispatch, lifecycle, layout, quantization, indexing, numerics,
 communication, or none), `reason` and required `cases`. The tool derives mandatory
@@ -408,7 +487,10 @@ from the supplied specs and checks the full commit against the selected vLLM che
 `model-bind --file MODELS.json` accepts `{"models": [{"id": "tools/models/SAMPLE",
 "spec": "vllm_metax/models/FAMILY/SPEC.md", "matrix_rows": ["ROW"]}]}`. Each row
 identifies the matching `model_sample`, its actual `configuration.model_path`, and a
-source task with a current model review. Initialize/synchronize discovers all samples;
+source task with a current model review for local entries. For upstream-owned
+entries, replace `spec` with `upstream_architecture` in the binding. Each named row
+must match the reviewed upstream/shared decision and expected worker class.
+Initialize/synchronize discovers all samples;
 unbound samples prevent finish. `MODELS.json` and TODO expose results.
 
 `model-skip --id tools/models/SAMPLE --reason-code insufficient_gpus|insufficient_vram

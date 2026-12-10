@@ -4,6 +4,17 @@ Use only the cases relevant to the requested model. These are historical failure
 patterns, not assertions about the currently installed components. Recheck target
 upstream and MACA behavior before making changes or support declarations.
 
+## Feature activation probes
+
+Use the actual chip, provider and supported formats. Keep a small independent
+reference for correctness and collect a separate observation that proves activation.
+
+| Feature | Smallest useful feasibility check | Normal-entry evidence |
+| --- | --- | --- |
+| MegaMoE | Check the selected provider's expert kernel, weight packing/scales and EP requirements. Exercise routed and shared experts on the same tokens. Compare contributions and combined output with ordinary MoE. | Explicitly select the backend and capture the expert implementation dispatched by the worker. Measure representative token loads if claiming a speedup. |
+| Context parallelism | Separate prefill CP and decode CP. Split an uneven sequence across ranks, including an empty local partition where supported. Compare positions, masks, outputs and applicable LSE with a single-rank reference. | Capture actual rank-local ownership, collective and merged result on multiple ranks. Scope limits to the tested backend, dtype and CP combination. |
+| HiSparse | Check the provider for residency and gather operations. If row copy uses PTX, isolate that transfer and probe a MACA copy primitive with the required visibility and ordering. Force a hot-cache miss, slot reuse and a subsequent hit. | Exercise a working set larger than the hot cache. Observe host-to-device transfers, physical index/slot updates and correct attention output. Include a second stream or event dependency if overlap is part of the claim. |
+
 ## Quantization and loading
 
 - Distinguish checkpoint storage, runtime weights, activations, KV cache and indexer

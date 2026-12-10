@@ -26,8 +26,11 @@ regardless of whether production uses mcoplib. Place required native dependencie
 their earliest consumer and finish the remaining native sweep in framework.
 
 Before entering platform, record `analysis-put` with the global dependency graph and
-read-only contracts for every baseline model. Resolve cycles/ownership in the plan;
-this planning step does not authorize early model construction or adaptation.
+read-only contracts for every baseline model and the
+[architecture decisions](../common-sense/references/tooling.md#model-architecture-decisions)
+from both upstream revisions and the plugin registry. Include affected variants
+without bundled checkpoints and assign each changed behavior an activation case.
+Resolve cycles and ownership in this read-only plan before platform edits.
 
 ## Review the upstream range before edits
 
@@ -45,6 +48,9 @@ implementation changes. Trace each feature or changed contract from its configur
 registry and callers through cache, kernel and lifecycle boundaries. Record all upstream
 paths in `analysis-put` under `upstream_review`. Group related paths by feature and record
 affected local files, the MACA chip/provider decision, rationale and verification case.
+Review each in-scope feature with the
+[capability and fallback rules](../common-sense/SKILL.md#adapt-new-upstream-capabilities).
+Use its activation case and preserve pending requirements through final acceptance.
 Give out-of-scope paths an explicit reason. A changed path with no decision blocks source
 work. See the [analysis format](../common-sense/references/tooling.md#contract-scoped-source-and-model-evidence).
 
@@ -62,7 +68,7 @@ Model specs document the reusable MACA porting recipe.
 | 2. `registry` | Upgrade all registrations, CustomOps, quantization configs and their local transitive kernels/experts. |
 | 3. `attention` | Upgrade attention, quantized KV/indexer cache contracts and split prefill/decode execution. |
 | 4. `framework` | Scan every remaining non-model/non-patch Python file, initializers and build/runtime dependencies, including a full csrc upgrade under either kernel provider. |
-| 5. `models` | Upgrade every local model and model dependency. Use [model-adaptation](../model-adaptation/SKILL.md) for model ownership, specs and scoped upstream component reuse. |
+| 5. `models` | Upgrade local models and dependencies and resolve each selected first-port variant. Use [model-adaptation](../model-adaptation/SKILL.md) for model ownership, specs and scoped upstream component reuse. |
 | 6. `patch` | Review every patch with removal as the objective; remove, replace via supported extension points, or minimize and justify. |
 | 7. `validation` | Only now construct/load models and run model smoke, generation, e2e and batched inference correctness. |
 
@@ -93,7 +99,9 @@ record a fresh patch-phase review before counting its source adaptation complete
 Before any model execution, require current source readiness for the entire inventory,
 including every model spec/import closure and all patches. Execute normal-entry model
 e2e and `tools/batched_test` inference correctness for every supported matrix row and
-at least every sample in `tools/models/`. Bind samples with `model-bind`. GPU-count/VRAM
+at least every sample in `tools/models/`. Bind samples with `model-bind`. Reconcile
+each architecture decision with the actual worker class, support row and measured
+cases before `finish`. GPU-count/VRAM
 shortages may be explicitly skipped using `model-skip`; all other missing coverage blocks
 completion. Report skipped samples and required/available resources separately from passes.
 Performance runs are additional only when requested; a benchmark alone is not correctness

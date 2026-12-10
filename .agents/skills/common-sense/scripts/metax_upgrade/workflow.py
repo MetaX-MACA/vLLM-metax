@@ -373,6 +373,7 @@ def finish_issues(state):
     errors = _store().planning.analysis_issues(
         state
     ) + _store().model_coverage.finish_issues(state)
+    errors.extend(_store().model_variants.finish_issues(state))
     if state["workflow"]["phase"] != "validation":
         errors.append("Full runs must reach final validation")
     pending = [

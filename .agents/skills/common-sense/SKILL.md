@@ -53,22 +53,32 @@ Inspect the complete touched module, including unchanged sections and their call
 
 ## Adapt new upstream capabilities
 
-For each new or changed capability in scope, trace its caller, configuration, dispatch
-and expected result. Identify the behavior MACA needs to preserve and which device
-primitives, data layouts or execution assumptions the upstream implementation uses.
+For each in-scope feature, start at the configuration that activates it. Before
+choosing an implementation, state what the worker must actually do, and a case
+whose observable result changes if the feature is bypassed. Include the requested
+backend, distributed behavior, memory budget or performance target when relevant.
 
-- Check the actual MACA APIs and components. Reuse a compatible implementation or
-  portable framework path where available. Adapt argument, layout or dispatch differences
-  at the relevant interface. Put cross-model behavior with its shared framework owner.
-- Where a needed primitive is missing, try a feasible port or composition of available
-  operations. For an optimization, use an equivalent execution path where the upstream
-  contract allows it. Preserve requested behavior, including explicit settings. Record
-  functional coverage and optimization coverage separately.
-- Verify results and dispatch with the smallest representative component check and the
-  normal entry point at the applicable validation phase. Tie a confirmed incompatibility
-  to the affected configuration, concrete capability limit, approaches evaluated and
-  condition for revisiting it. Record incomplete evidence as unverified. A CUDA-specific
-  implementation calls for examining alternatives before judging MACA support.
+1. Trace the target caller through dispatch to the primitive, including tensor
+   layout, communication and stream ordering. Check the selected chip and installed
+   provider's actual symbols, signatures and supported inputs.
+2. Try the compatible provider path first. If a device-specific instruction or
+   API prevents direct reuse, investigate a MACA primitive, a composition of
+   supported operations, or a port at the owning extension point. Use the plain
+   implementation as a numerical reference. Test the smallest plausible alternative
+   on representative inputs as soon as its dependencies and phase permit.
+3. Before settling on a fallback or platform rejection, save the probe command,
+   inputs, observed result and dispatch, or cite a concrete hardware/SDK constraint
+   that rules out the candidate. Scope the conclusion to the affected configuration.
+   A CUDA guard identifies where to investigate. Missing hardware leaves the
+   decision unverified, with a named next probe and resume condition.
+4. At the normal entry point, observe activation and compare with the reference.
+   Record functional coverage and optimization coverage separately. Measure
+   latency, traffic or peak memory when the claim depends on it. Preserve explicit
+   settings. If the reference path runs while a requested feature is still missing,
+   report the reference result and keep that feature pending.
+
+Record reduced coverage using the [feature decision format](references/tooling.md#evidence-for-feature-decisions).
+Use the shared owner for cross-model repairs and the model owner for private paths.
 
 ## Upstream API changes take precedence
 
@@ -187,9 +197,11 @@ Report concrete changes, verified scope, unverified hardware branches, remaining
 ## Baseline model acceptance
 
 Every `tools/models/**/config.json` found when initializing/resuming a run is a mandatory
-model sample, tracked in `MODELS.json` and TODO. Bind each sample to a spec in its local
-implementation directory, a `model-review` source task and exact e2e/batched test rows
-using `model-bind`; the row identifies `model_sample` and the actual sample `model_path`.
+model sample, tracked in `MODELS.json` and TODO. Use `model-bind` to bind exact e2e/batched rows, including
+`model_sample` and the actual `model_path`. A plugin-owned model binds its local
+spec and `model-review` source task. For an upstream-owned model, bind the reviewed
+`upstream_architecture` and expected worker class as described in the
+[tooling guide](references/tooling.md#model-architecture-decisions).
 Multiple configurations of one architecture are distinct mandatory samples.
 
 Only GPU-count or VRAM shortages may use `model-skip`, in final validation, with required

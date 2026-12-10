@@ -127,6 +127,25 @@ def review_issues(state, task_id):
     return issues
 
 
+def upstream_binding(state, architecture, row):
+    variants = (
+        (state.get("dependency_analysis") or {})
+        .get("upstream_review", {})
+        .get("model_variants", [])
+    )
+    resolved = _store().model_variants.worker_class(row, architecture)
+    return (
+        isinstance(resolved, str)
+        and resolved.startswith("vllm.")
+        and any(
+            variant["architecture"] == architecture
+            and variant["decision"] in {"upstream", "shared"}
+            and row["id"] in variant["matrix_rows"]
+            for variant in variants
+        )
+    )
+
+
 def bind(state, document):
     store = _store()
     root = Path(state["inputs"]["metax_source"])
@@ -137,9 +156,19 @@ def bind(state, document):
         key = binding.get("id")
         if key not in state["model_inventory"]:
             raise ValueError("Unknown baseline model sample: " + str(key))
-        spec = store.relative_file(state, binding.get("spec", ""))
-        if not spec.startswith("vllm_metax/models/") or not (root / spec).is_file():
-            raise ValueError("Baseline model needs its local model-directory spec")
+        architecture = binding.get("upstream_architecture")
+        spec = None
+        if architecture is None:
+            spec = store.relative_file(state, binding.get("spec", ""))
+            if not spec.startswith("vllm_metax/models/") or not (root / spec).is_file():
+                raise ValueError("Baseline model needs its local model-directory spec")
+        elif (
+            architecture not in state["model_inventory"][key]["architectures"]
+            or "spec" in binding
+        ):
+            raise ValueError(
+                "Bind a local spec or an upstream architecture from the sample config"
+            )
         matrix = binding.get("matrix_rows")
         if not isinstance(matrix, list) or not matrix:
             raise ValueError("Bind every model to its intended support-matrix rows")
@@ -163,7 +192,12 @@ def bind(state, document):
                 raise ValueError(
                     "Support row must execute the actual baseline model directory"
                 )
-            if not any(
+            if architecture is not None:
+                if not upstream_binding(state, architecture, row):
+                    raise ValueError(
+                        "Bind the reviewed upstream architecture and worker dispatch"
+                    )
+            elif not any(
                 spec in state["tasks"][task].get("model_review", {}).get("specs", {})
                 for task in row["tasks"]
             ):
@@ -171,7 +205,10 @@ def bind(state, document):
                     "Bind a source task with a current model-review/spec to each model row"
                 )
         state["model_inventory"][key].update(
-            spec=spec, matrix_rows=matrix, status="pending"
+            spec=spec,
+            upstream_architecture=architecture,
+            matrix_rows=matrix,
+            status="pending",
         )
         state["model_inventory"][key].pop("skip", None)
     state["completed_at"] = None
@@ -233,11 +270,12 @@ def skip(state, key, reason_code, required, available, evidence_file, note):
     state["completed_at"] = None
 
 
-def valid_skip(state, key):
+def valid_skip(state, key, row_id=None):
     sample = state.get("model_inventory", {}).get(key, {})
     record = sample.get("skip")
     return bool(
         record
+        and (row_id is None or row_id in sample["matrix_rows"])
         and record["signature"] == sample_signature(state, key)
         and _store().file_hash(record["evidence_file"]) == record["evidence_hash"]
     )
@@ -253,7 +291,8 @@ def waived_kinds(state, task_id):
         MODEL_KINDS
         if rows
         and all(
-            row.get("model_sample") and valid_skip(state, row["model_sample"])
+            row.get("model_sample")
+            and valid_skip(state, row["model_sample"], row["id"])
             for row in rows
         )
         else set()
@@ -268,6 +307,19 @@ def finish_issues(state):
     for key, sample in state.get("model_inventory", {}).items():
         if not sample["config_hash"]:
             errors.append("Baseline model configuration was removed: " + key)
+            continue
+        architecture = sample.get("upstream_architecture")
+        if architecture is not None and (
+            architecture not in sample["architectures"]
+            or any(
+                not upstream_binding(
+                    state, architecture, state["support_matrix"].get(row_id, {})
+                )
+                for row_id in sample["matrix_rows"]
+            )
+        ):
+            errors.append("Refresh upstream model binding: " + key)
+            sample["status"] = "pending"
             continue
         if valid_skip(state, key):
             sample["status"] = "skipped"

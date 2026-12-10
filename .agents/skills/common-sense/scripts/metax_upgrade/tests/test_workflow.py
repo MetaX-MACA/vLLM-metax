@@ -138,7 +138,12 @@ class WorkflowTests(unittest.TestCase):
         report = {
             "vllm": str(self.fixture.vllm / "vllm/__init__.py"),
             "vllm_metax": str(self.metax / "vllm_metax/__init__.py"),
-            "dispatch": {"fixture": "local"},
+            "dispatch": {
+                "fixture": "local",
+                "model_classes": {
+                    "ExampleForCausalLM": "vllm_metax.models.example.Model"
+                },
+            },
             "configuration": store.load(self.run)["support_matrix"]["models"][
                 "configuration"
             ],

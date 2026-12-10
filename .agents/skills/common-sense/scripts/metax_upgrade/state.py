@@ -12,12 +12,13 @@ import tempfile
 from datetime import datetime, timezone
 
 if __package__:
-    from . import acceptance, workflow, planning, model_coverage
+    from . import acceptance, workflow, planning, model_coverage, model_variants
 else:
     import acceptance
     import workflow
     import planning
     import model_coverage
+    import model_variants
 
 
 SCHEMA_VERSION = 4

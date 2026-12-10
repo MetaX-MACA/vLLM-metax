@@ -182,6 +182,66 @@ class AcceptanceTests(unittest.TestCase):
         self.mapping["mappings"][0]["upstream"]["revision"] = review["target"]
         acceptance.put_mapping(self.state, "op", self.mapping)
 
+    def test_required_capability_needs_observed_feature_dispatch(self):
+        self.record_upstream_review()
+        feature = self.state["dependency_analysis"]["upstream_review"]["changes"][0]
+        feature["capability"] = {
+            "required": True,
+            "activation_row": self.row["id"],
+            "dispatch": {"cp_world_size": 2, "collective": "ag_rs"},
+        }
+        self.row["dispatch"] = feature["capability"]["dispatch"]
+        acceptance.put_matrix(self.state, {"rows": [self.row]})
+        self.state["tasks"]["op"]["requires"] = ["e2e"]
+        self.observation["dispatch"].update(cp_world_size=1, collective="none")
+        self.evidence()
+        self.assertTrue(
+            any(
+                "missing current feature dispatch" in issue
+                for issue in acceptance.validate_finish(self.state)
+            )
+        )
+        self.observation["dispatch"].update(self.row["dispatch"])
+        self.evidence()
+        self.evidence(kind="batched_test")
+        self.assertEqual(acceptance.validate_finish(self.state), [])
+
+    def test_variant_requires_dispatched_model_and_measured_case(self):
+        self.record_upstream_review()
+        self.state["tasks"]["op"]["requires"] = ["e2e"]
+        variant = {
+            "architecture": "Example",
+            "variant": "draft",
+            "decision": "upstream",
+            "reason": "Draft is supplied by vLLM",
+            "matrix_rows": {"bf16": ["draft"]},
+        }
+        self.state["dependency_analysis"]["upstream_review"]["model_variants"] = [
+            variant
+        ]
+        self.assertTrue(
+            any("worker dispatch" in e for e in acceptance.validate_finish(self.state))
+        )
+        self.row["dispatch"] = {
+            "model_classes": {"Example": "vllm.models.example.Draft"}
+        }
+        acceptance.put_matrix(self.state, {"rows": [self.row]})
+        self.observation["dispatch"].update(self.row["dispatch"])
+        self.evidence()
+        batch = self.evidence(kind="batched_test")
+        self.assertTrue(
+            any(
+                "missing measured cases: draft" in e
+                for e in acceptance.validate_finish(self.state)
+            )
+        )
+        batch["report"]["batched_test"]["cases"][0]["id"] = "draft"
+        self.assertEqual(acceptance.validate_finish(self.state), [])
+        batch["report"]["dispatch"]["model_classes"]["Example"] = (
+            "vllm.models.example.Main"
+        )
+        self.assertTrue(acceptance.validate_finish(self.state))
+
     def test_each_full_support_row_needs_its_own_e2e(self):
         self.record_upstream_review()
         self.state["tasks"]["op"]["requires"] = ["e2e"]

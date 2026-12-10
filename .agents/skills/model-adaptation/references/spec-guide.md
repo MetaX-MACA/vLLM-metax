@@ -1,6 +1,6 @@
 # Per-model MACA adaptation recipe
 
-Every maintained model has its own spec in its model implementation directory. Keep
+Every plugin-owned model has its own spec in its model implementation directory. Keep
 model specs beside code and link them from the upgrade task. A dedicated directory uses
 `SPEC.md`; a flat model file uses `<model>.SPEC.md`. Identify each model and draft variant
 covered; independently maintained models need their own document.
@@ -10,7 +10,7 @@ that share a source tree when it names each of them and explains their different
 
 The recipe records the current implementation and the reasoning that led to it. Use
 that evidence to decide how to implement the next target. Keep shared adaptation rules
-in the skill and model-specific facts in the recipe. Check three comparisons in order:
+in the skill and model-specific facts in the recipe. For an existing port, check three comparisons in order:
 
 1. Previous upstream implementation to current MetaX implementation, to recover and
    verify the full set of existing differences and their reasons.
@@ -18,6 +18,9 @@ in the skill and model-specific facts in the recipe. Check three comparisons in 
    requirements remain and which new target capabilities to adapt.
 3. New upstream target to the final MetaX implementation, to ensure every remaining
    difference is understood and recorded for the next port.
+
+For a first local port, compare the target with the new MetaX implementation.
+Record the initial ownership decision and its evidence in the run.
 
 State the exact upstream commit and source path, local file and symbol, target behavior,
 required MACA behavior and rationale for each difference. Include the variants and
@@ -140,5 +143,5 @@ The tool checks reuse declarations against the selected vLLM checkout and record
 symbol imports in the audit artifact. When calling `audit_imports.py` directly, supply
 `--spec LOCAL_SPEC.md` for each reviewed spec and `--upstream-source VLLM_CHECKOUT` for
 the selected commit. Changed specs or imported local helpers invalidate the review.
-Bind baseline `tools/models` samples to the corresponding
+Bind baseline `tools/models` samples for plugin-owned entries to the corresponding
 reviewed spec and test rows; neither a missing spec nor an unbound model is complete.
