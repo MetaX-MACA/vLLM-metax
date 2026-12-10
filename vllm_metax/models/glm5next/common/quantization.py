@@ -17,6 +17,11 @@ from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tenso
 )
 
 
+MLA_PACKED_MODULES_MAPPING = {
+    "fused_qkv_a_proj": ["q_a_proj", "kv_a_proj_with_mqa"],
+}
+
+
 def is_dynamic_channelwise_int8_w8a8(
     quant_config: QuantizationConfig | None,
 ) -> TypeGuard[CompressedTensorsConfig]:
@@ -76,3 +81,44 @@ def get_kda_quant_config(
         ignored.append(f"{prefix}.in_proj_qkvbfg_a")
     kda_quant_config.ignore = ignored
     return kda_quant_config
+
+
+def get_mtp_quant_config(
+    quant_config: QuantizationConfig | None,
+    model_prefix: str,
+    start_layer: int,
+    num_layers: int,
+) -> QuantizationConfig | None:
+    if not is_dynamic_channelwise_int8_w8a8(quant_config):
+        return quant_config
+
+    def draft_name(name: str) -> str | None:
+        # The target can already have renamed the checkpoint rules.
+        for source in ("model.language_model.layers.", "language_model.model.layers."):
+            if name.startswith(source):
+                layer, sep, suffix = name[len(source) :].partition(".")
+                if sep and layer.isascii() and layer.isdecimal():
+                    if start_layer <= int(layer) < start_layer + num_layers:
+                        return f"{model_prefix}.layers.{layer}.{suffix}"
+        return None
+
+    ignored = [alias for name in quant_config.ignore if (alias := draft_name(name))]
+    targets = {
+        alias: scheme
+        for name, scheme in quant_config.target_scheme_map.items()
+        if (alias := draft_name(name))
+    }
+    if not ignored and not targets:
+        return quant_config
+
+    draft_quant = copy(quant_config)
+    draft_quant.ignore = list(dict.fromkeys([*quant_config.ignore, *ignored]))
+    draft_quant.target_scheme_map = {
+        name: dict(scheme)
+        for name, scheme in {**targets, **quant_config.target_scheme_map}.items()
+    }
+    draft_quant.packed_modules_mapping = {
+        **MLA_PACKED_MODULES_MAPPING,
+        **quant_config.packed_modules_mapping,
+    }
+    return draft_quant

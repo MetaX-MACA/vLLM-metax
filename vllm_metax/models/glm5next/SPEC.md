@@ -39,6 +39,10 @@ The target top-k width contract remains `round_up(index_topk + index_kpool -
   4096, 64 Q/KV heads, QK/V dimensions 256, 288 routed experts, eight active
   experts, one shared expert, `index_topk=2048`, and `index_kpool=4`.
 - Runtime activation/weight quantization is compressed-tensors W8A8.
+- Fused MLA Q/KV-A resolves quantization rules on both checkpoint shards.
+  The MTP model aliases exact rules for its own layers from the multimodal
+  checkpoint or target model namespace into the draft model namespace.
+  It does not mutate the target model's rules.
 - For dynamic per-token W8A8, KDA linears honor the checkpoint exclusions.
   The merged q/k/v/b/f_a/g_a projection loads six per-channel weight scales
   through the same TP mapping as its weights, with f_a and g_a replicated.
