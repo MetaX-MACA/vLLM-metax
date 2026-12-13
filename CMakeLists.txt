@@ -237,7 +237,8 @@ set(VLLM_STABLE_EXT_SRC
 # NOTE(metax): MACA provides a per-row fallback for the cooperative-topk API;
 # it does not use NVIDIA cluster/TMA execution.
 if(USE_MACA)
-  list(APPEND VLLM_STABLE_EXT_SRC "csrc/libtorch_stable/cooperative_topk.cu")
+  list(APPEND VLLM_STABLE_EXT_SRC "csrc/libtorch_stable/cooperative_topk.cu"
+       "csrc/libtorch_stable/attention/metax_vsa.cu")
   # NOTE(metax): Torch 2.10's stable from_blob cannot retain a storage owner.
   # Only the ownership bridge uses ATen's exact-version ABI.
   list(APPEND VLLM_STABLE_EXT_SRC "csrc/libtorch_stable/cuda_view_compat.cpp")

@@ -183,6 +183,14 @@ torch::stable::Tensor get_cuda_view_from_cpu_tensor(
     torch::stable::Tensor& cpu_tensor);
 
 // Attention kernels (shared CUDA/ROCm)
+#ifdef USE_MACA
+void metax_vsa_forward(
+    torch::stable::Tensor& output, torch::stable::Tensor& lse,
+    const torch::stable::Tensor& query, const torch::stable::Tensor& key,
+    const torch::stable::Tensor& value, const torch::stable::Tensor& indices,
+    const torch::stable::Tensor& counts, int64_t block_size, double scale);
+#endif
+
 void merge_attn_states(
     torch::stable::Tensor& output,
     std::optional<torch::stable::Tensor> output_lse,
