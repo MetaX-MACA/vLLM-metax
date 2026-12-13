@@ -374,6 +374,13 @@ STABLE_TORCH_LIBRARY_FRAGMENT(_C, ops) {
   ops.def("fp32_router_gemm(Tensor! output, Tensor mat_a, Tensor mat_b) -> ()");
 #endif
 
+#ifdef USE_MACA
+  ops.def(
+      "metax_vsa_forward(Tensor(a!) output, Tensor(b!) lse, Tensor query, "
+      "Tensor key, Tensor value, Tensor indices, Tensor counts, "
+      "int block_size, float scale) -> ()");
+#endif
+
   // Merge attn states
   // Implements section 2.2 of https://www.arxiv.org/pdf/2501.01005
   // can be used to combine partial attention results (in the split-KV case)
@@ -840,6 +847,9 @@ STABLE_TORCH_LIBRARY_IMPL(_C, CUDA, ops) {
   // source file (dsv3_fused_a_gemm.cu)
 #endif
 
+#ifdef USE_MACA
+  ops.impl("metax_vsa_forward", TORCH_BOX(&metax_vsa_forward));
+#endif
   ops.impl("merge_attn_states", TORCH_BOX(&merge_attn_states));
 
   // Layernorm kernels (shared CUDA/ROCm)
