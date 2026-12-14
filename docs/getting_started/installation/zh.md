@@ -103,7 +103,7 @@ vLLM-MetaX 也发布可直接通过 pip 安装的 wheel。
 ### 环境要求
 
 - 操作系统：Linux
-- Python：3.10 或 3.12
+- Python：3.10 或 3.12；v0.32.0 起仅支持 Python 3.12
 - 硬件：MetaX C 系列
 - SDK：MACA-SDK
 
@@ -163,11 +163,15 @@ wheel 与特定的 PyTorch / MACA 版本强耦合。根据插件版本，PyTorch
 
     mcoplib **无需**再单独安装：使用 pip 安装 vllm-metax 时会自动带入匹配的版本。
 
-=== "v0.28.0 及更高版本"
+=== "v0.28.0 – v0.30.0"
 
     无需手动安装任何依赖：PyTorch、mcoplib 及其他依赖会在安装 vllm-metax 时自动带入。
 
     wheel 安装完成后请核对带入的版本——见[安装 vllm-metax](#install-vllm-metax)下方的提示。
+
+=== "v0.32.0 及更高版本"
+
+    无需手动安装任何依赖：PyTorch、mcoplib 及其他依赖会在安装 vllm-metax 时自动且正确地带入。
 
 ### 安装 vllm
 
@@ -188,9 +192,9 @@ pip install vllm-metax==0.28.0+g666b8f.d20260929.maca3.8.2.401.torch2.10.0 \
     --trusted-host repos.metax-tech.com
 ```
 
-!!! note "v0.28.0 及更高版本：核对自动带入的依赖版本"
+!!! note "v0.28.0 – v0.30.0：核对自动带入的依赖版本"
 
-    v0.28.0 起，上面的安装命令还会带入 PyTorch、mcoplib 及其他依赖。其中部分包可能解析出错误的版本，即版本号缺少 `torch2.10` 后缀。受影响的包包括：
+    v0.28.0 至 v0.30.0，上面的安装命令还会带入 PyTorch、mcoplib 及其他依赖。其中部分包可能解析出错误的版本，即版本号缺少 `torch2.10` 后缀。受影响的包包括：
 
     `apex`、`block_sparse_attn`、`torchaudio`、`torchcodec`、`torchvision`、`triton`
 
@@ -203,6 +207,8 @@ pip install vllm-metax==0.28.0+g666b8f.d20260929.maca3.8.2.401.torch2.10.0 \
         --extra-index-url https://pypi.org/simple \
         --trusted-host repos.metax-tech.com
     ```
+
+    v0.32.0 起这些包的版本问题不再存在，无需核对或重装。
 
 ### 检查环境
 
