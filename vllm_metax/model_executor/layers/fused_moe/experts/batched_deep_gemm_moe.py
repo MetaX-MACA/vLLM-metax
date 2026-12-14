@@ -116,6 +116,7 @@ def _silu_mul_fp8_quant_deep_gemm(
     fp8_min: tl.constexpr,
     fp8_max: tl.constexpr,
     ceil_ue8m0: tl.constexpr,
+    clamp_limit: tl.constexpr,
     # Meta ---------------------------------------------------------------
     BLOCK: tl.constexpr,
     NUM_STAGES: tl.constexpr,
@@ -148,6 +149,11 @@ def _silu_mul_fp8_quant_deep_gemm(
         ).to(tl.float32)
         up = tl.load(input_ptr + base_up_offset + t * stride_i_t, mask=mask, other=0.0)
 
+        if clamp_limit is not None:
+            limit = tl.full((), clamp_limit, input_ptr.dtype.element_ty).to(tl.float32)
+            gate = tl.minimum(gate, limit)
+            up = tl.clamp(up, -limit, limit)
+
         gate = gate * (1.0 / (1.0 + tl.exp(-gate)))
         y = gate * up
 
@@ -170,6 +176,7 @@ def persistent_masked_m_silu_mul_quant(
     num_parallel_tokens=16,
     group_size: int = 128,
     quant_scale_fmt: DeepGemmQuantScaleFMT = DeepGemmQuantScaleFMT.FLOAT32,
+    clamp_limit: float | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize silu(y[..., :H]) * y[..., H:] to FP8 with group per-token scales
     y has shape (E, T, 2*H). The first half of the last dimension is

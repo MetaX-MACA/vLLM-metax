@@ -23,6 +23,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 )
 
 import vllm_metax._custom_ops as mx_ops
+from vllm import _custom_ops as ops
 
 
 def _allocate_gptq_workspaces(
@@ -83,7 +84,7 @@ def _apply_gptq_impl(
         desc_act,
     )
 
-    output = mx_ops.gptq_gemm(
+    output = mx_ops.metax_gptq_gemm(
         reshaped_x,
         qweight,
         qzeros,
@@ -103,21 +104,7 @@ def _apply_gptq_impl(
 
 
 def _gptq_shuffle(qweight: torch.Tensor, weight_bits: int) -> None:
-    # NOTE(metax): The source operator retains the pre-v0.33 permutation input.
-    # Empty device storage supplies the native null pointer without Meta dispatch.
-    # Translate only known schemas; native execution errors must propagate.
-    shuffle = torch.ops._C.gptq_shuffle.default
-    names = [argument.name for argument in shuffle._schema.arguments]
-    if names == ["q_weight", "q_perm", "bit"]:
-        shuffle(
-            qweight,
-            torch.empty(0, dtype=torch.int32, device=qweight.device),
-            weight_bits,
-        )
-    elif names == ["q_weight", "bit"]:
-        shuffle(qweight, weight_bits)
-    else:
-        raise RuntimeError(f"Unsupported GPTQ shuffle schema: {shuffle._schema}")
+    ops.gptq_shuffle(qweight, weight_bits)
 
 
 class MacaExllamaLinearKernel(vllm_ExllamaLinearKernel):

@@ -140,6 +140,7 @@ class Fp8MoEMethod(vllm_Fp8MoEMethod):
                 activation_key = kFp8DynamicTokenSym
             else:
                 activation_key = kFp8DynamicTensorSym
+        self.weight_quant_key = weight_key
         self.per_act_token_quant = activation_key == kFp8DynamicTokenSym
 
         self.fp8_backend, self.experts_cls = select_fp8_moe_backend(
@@ -161,6 +162,7 @@ class Fp8MoEMethod(vllm_Fp8MoEMethod):
     ) -> None:
         # Shuffle weights to runtime format.
         w13, w2, w13_scale, w2_scale = convert_to_fp8_moe_kernel_format(
+            experts_cls=self.experts_cls,
             fp8_backend=self.fp8_backend,
             layer=layer,
             w13=w13,
@@ -192,6 +194,7 @@ class Fp8MoEMethod(vllm_Fp8MoEMethod):
             experts_cls=self.experts_cls,
             routing_tables=layer._expert_routing_tables(),
         )
+        self.moe_kernel.fused_experts.process_weights_after_loading(layer)
         self.moe_kernel.fused_experts.keep_constants(layer)
 
 

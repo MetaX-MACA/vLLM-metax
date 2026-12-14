@@ -1,44 +1,45 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
+import inspect
+
 import pytest
 import torch
-from torch._subclasses.fake_tensor import FakeTensorMode
 
-
+from vllm import _custom_ops as upstream_ops
 from vllm_metax import _custom_ops as maca_ops
 from vllm_metax.registry.linear_kernels.mp import _apply_gptq_impl, _gptq_shuffle
 
 pytestmark = pytest.mark.requires_maca
 
 
-# Adapted from vLLM v0.33.0 tests/kernels/quantization/test_gptq.py.
+# The public operator surface must stay upstream-compatible. MetaX-only
+# workspace arguments are kept behind a distinctly named internal operator.
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
-def test_gptq_fake_dispatch_uses_metax_workspace_arguments(device, dtype):
-    with FakeTensorMode():
-        a = torch.empty((3, 256), device=device, dtype=dtype)
-        weight = torch.empty((32, 128), device=device, dtype=torch.int32)
-        zeros = torch.empty((2, 16), device=device, dtype=torch.int32)
-        scales = torch.empty((2, 128), device=device, dtype=dtype)
-        group_index = torch.empty((256,), device=device, dtype=torch.int32)
-        perm = torch.empty_like(group_index)
-        workspace = torch.empty((3, 128), device=device, dtype=torch.float32)
-        out = maca_ops.gptq_gemm(
-            a,
-            weight,
-            zeros,
-            scales,
-            group_index,
-            True,
-            4,
-            128,
-            perm,
-            workspace,
-            dtype == torch.bfloat16,
-        )
-        assert out.shape == (3, 128)
-        assert out.dtype == a.dtype
-        assert out.device == a.device
+def test_public_gptq_gemm_api_matches_upstream(device, dtype):
+    assert maca_ops.gptq_gemm is upstream_ops.gptq_gemm
+    assert list(inspect.signature(maca_ops.gptq_gemm).parameters) == [
+        "a",
+        "b_q_weight",
+        "b_gptq_qzeros",
+        "b_gptq_scales",
+        "use_exllama",
+        "use_v2_format",
+        "bit",
+    ]
+    assert list(inspect.signature(maca_ops.metax_gptq_gemm).parameters) == [
+        "a",
+        "b_q_weight",
+        "b_gptq_qzeros",
+        "b_gptq_scales",
+        "b_g_idx",
+        "use_exllama",
+        "bit",
+        "group_size",
+        "perm_space",
+        "temp_space",
+        "dtype_bf16",
+    ]
 
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
@@ -46,6 +47,12 @@ def test_gptq_fake_dispatch_uses_metax_workspace_arguments(device, dtype):
 def test_gptq_shuffled_weight_and_workspace_match_dense_matmul(
     device, dtype, batch_shape
 ):
+    argument_names = [
+        argument.name
+        for argument in torch.ops._C.gptq_shuffle.default._schema.arguments
+    ]
+    if argument_names != ["q_weight", "bit"]:
+        pytest.skip("Installed mcoplib gptq_shuffle schema differs from upstream")
     # GPTQ v1 encodes zero points one below their effective value.
     torch.manual_seed(0)
     in_features, out_features, group_size = 256, 128, 128

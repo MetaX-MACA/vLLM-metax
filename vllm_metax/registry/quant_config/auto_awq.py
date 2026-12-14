@@ -104,7 +104,7 @@ class AutoAWQLinearMethod(vllm_AutoAWQLinearMethod):
         if self.quant_config.group_size % 32:
             pass
         else:
-            qweight = mx_ops.awq_to_gptq_4bit(layer.qweight)
+            qweight = mx_ops.metax_awq_to_gptq_4bit(layer.qweight)
             replace_parameter(
                 layer,
                 "qweight",
@@ -178,7 +178,7 @@ def _apply_awq(
                 dtype=torch.float32,
                 device=x.device,
             )
-        out = mx_ops.awq_gemm(
+        out = mx_ops.metax_awq_gemm(
             reshaped_x,
             qweight,
             qzeros,

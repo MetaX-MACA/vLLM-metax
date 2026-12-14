@@ -590,12 +590,12 @@ def fused_moe_kernel(
     if SWAP_AB:
         accumulator = tl.zeros(
             (BLOCK_SIZE_N, BLOCK_SIZE_M),
-            dtype=tl.int32 if use_int8_w8a8 else tl.float32,
+            dtype=tl.float32,
         )
     else:
         accumulator = tl.zeros(
             (BLOCK_SIZE_M, BLOCK_SIZE_N),
-            dtype=tl.int32 if use_int8_w8a8 else tl.float32,
+            dtype=tl.float32,
         )
     for k in range(0, tl.cdiv(K, BLOCK_SIZE_K * SPLIT_K)):
         # Load the next block of A and B, generate a mask by checking the
@@ -918,6 +918,7 @@ def invoke_fused_moe_triton_kernel(
     block_shape: list[int] | None = None,
     B_bias: torch.Tensor | None = None,
     filter_expert: bool = True,
+    per_out_ch_quant: bool | None = None,
 ):
     if use_int4_w4a8 and not mx_envs.MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE:
         raise NotImplementedError(
@@ -928,6 +929,9 @@ def invoke_fused_moe_triton_kernel(
     assert topk_weights is not None or not mul_routed_weight
     assert topk_weights is None or topk_weights.stride(1) == 1
     assert sorted_token_ids is None or sorted_token_ids.stride(0) == 1
+
+    if per_out_ch_quant is None:
+        per_out_ch_quant = per_channel_quant
 
     if use_fp8_w8a8:
         SWAP_AB = enable_swap_ab(config["BLOCK_SIZE_M"], config["BLOCK_SIZE_N"])
@@ -983,7 +987,13 @@ def invoke_fused_moe_triton_kernel(
     )
     HAS_BIAS = B_bias is not None
 
-    if use_int8_w8a8 and mx_envs.MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE:
+    # Block-wise int8 follows the upstream Triton path; MCTLASS is used only
+    # for the per-channel/tensor-wise int8 layout it implements directly.
+    if (
+        use_int8_w8a8
+        and block_shape is None
+        and mx_envs.MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE
+    ):
         mctlass_ops.cutlass_moe_mm_w8a8(
             A,
             B,
@@ -1130,7 +1140,12 @@ def invoke_fused_moe_triton_kernel(
         if A_scale is not None and A_scale.ndim == 0:
             A_scale = A_scale.reshape(1)
 
-        if mx_envs.USE_PRECOMPILED_KERNEL:
+        # Upstream block-int8 semantics use the Triton kernel with FP32
+        # accumulation. Keep the provider kernel for the layouts it owns.
+        use_precompiled_kernel = mx_envs.USE_PRECOMPILED_KERNEL and not (
+            use_int8_w8a8 and block_shape is not None
+        )
+        if use_precompiled_kernel:
             fused_moe_triton_kernel(
                 grid,
                 A,
@@ -1260,6 +1275,7 @@ def dispatch_fused_moe_kernel(
     block_shape: list[int] | None = None,
     B_bias: torch.Tensor | None = None,
     filter_expert: bool = True,
+    per_out_ch_quant: bool | None = None,
 ) -> None:
     assert topk_weights is not None or not mul_routed_weight
     assert topk_weights is None or topk_weights.stride(1) == 1
@@ -1335,6 +1351,7 @@ def dispatch_fused_moe_kernel(
             block_shape,
             B_bias,
             filter_expert,
+            per_out_ch_quant,
         )
 
 
@@ -1810,6 +1827,7 @@ def inplace_fused_experts(
     block_shape: list[int] | None = None,
     w1_bias: torch.Tensor | None = None,
     w2_bias: torch.Tensor | None = None,
+    per_out_ch_quant: bool | None = None,
 ) -> None:
     fused_experts_impl(
         hidden_states,
@@ -1839,6 +1857,7 @@ def inplace_fused_experts(
         block_shape,
         w1_bias,
         w2_bias,
+        per_out_ch_quant,
     )
 
 
@@ -1869,6 +1888,7 @@ def inplace_fused_experts_fake(
     block_shape: list[int] | None = None,
     w1_bias: torch.Tensor | None = None,
     w2_bias: torch.Tensor | None = None,
+    per_out_ch_quant: bool | None = None,
 ) -> None:
     pass
 
@@ -1908,6 +1928,7 @@ def outplace_fused_experts(
     block_shape: list[int] | None = None,
     w1_bias: torch.Tensor | None = None,
     w2_bias: torch.Tensor | None = None,
+    per_out_ch_quant: bool | None = None,
 ) -> torch.Tensor:
     return fused_experts_impl(
         hidden_states,
@@ -1967,6 +1988,7 @@ def outplace_fused_experts_fake(
     block_shape: list[int] | None = None,
     w1_bias: torch.Tensor | None = None,
     w2_bias: torch.Tensor | None = None,
+    per_out_ch_quant: bool | None = None,
 ) -> torch.Tensor:
     return torch.empty_like(hidden_states)
 
@@ -2063,7 +2085,6 @@ def fused_experts(
     w2: torch.Tensor,
     topk_weights: torch.Tensor,
     topk_ids: torch.Tensor,
-    inplace: bool = False,
     activation: MoEActivation = MoEActivation.SILU,
     apply_router_weight_on_input: bool = False,
     global_num_experts: int = -1,
@@ -2074,7 +2095,7 @@ def fused_experts(
     if quant_config is None:
         quant_config = FUSED_MOE_UNQUANTIZED_CONFIG
 
-    return dispatch_fused_experts_func(inplace)(
+    return dispatch_fused_experts_func(False)(
         hidden_states=hidden_states,
         w1=w1,
         w2=w2,
@@ -2090,6 +2111,7 @@ def fused_experts(
         use_mxfp4_w4a16=quant_config.use_mxfp4_w4a16,
         ocp_mx_scheme=quant_config.ocp_mx_scheme,
         per_channel_quant=quant_config.per_act_token_quant,
+        per_out_ch_quant=quant_config.per_out_ch_quant,
         global_num_experts=global_num_experts,
         expert_map=expert_map,
         w1_scale=quant_config.w1_scale,
@@ -2152,7 +2174,10 @@ def fused_experts_impl(
     block_shape: list[int] | None = None,
     w1_bias: torch.Tensor | None = None,
     w2_bias: torch.Tensor | None = None,
+    per_out_ch_quant: bool | None = None,
 ) -> torch.Tensor:
+    if per_out_ch_quant is None:
+        per_out_ch_quant = per_channel_quant
     if ocp_mx_scheme is not None:
         raise NotImplementedError(
             f"Using ocp_mx_scheme={ocp_mx_scheme} in functional fused_experts call is "
@@ -2335,6 +2360,7 @@ def fused_experts_impl(
         block_shape=block_shape,
         B_bias=w1_bias,
         filter_expert=filter_expert,
+        per_out_ch_quant=per_out_ch_quant,
     )
 
     apply_moe_activation(
@@ -2397,6 +2423,7 @@ def fused_experts_impl(
         block_shape=block_shape,
         B_bias=w2_bias,
         filter_expert=filter_expert,
+        per_out_ch_quant=per_out_ch_quant,
     )
     ops.moe_sum(
         intermediate_cache3.view(*intermediate_cache3.size()),

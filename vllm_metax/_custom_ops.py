@@ -16,44 +16,20 @@
 # latest vllm/_custom_ops.py first to avoid adding duplicates.
 # ---------------------------------------------------
 
-from typing import TYPE_CHECKING
-
 import torch
 import vllm.envs as envs
 import vllm_metax.envs as mx_envs
 
-# Import upstream custom-op registrations first. MetaX overrides the GPTQ fake
-# impl below because the MetaX kernel exposes a different schema.
-import vllm._custom_ops as _vllm_custom_ops  # noqa: F401
+# Keep the public AWQ/GPTQ names exactly aligned with upstream. MetaX-specific
+# kernels with additional workspace arguments are exposed under explicit
+# platform-only names below.
+from vllm._custom_ops import awq_gemm, gptq_gemm  # noqa: F401
 from vllm.platforms import current_platform
 
 current_platform.import_kernels()
 
 
-if TYPE_CHECKING:
-
-    def register_fake(name, allow_override=False):
-        return lambda fn: fn
-else:
-    try:
-        from torch.library import register_fake
-    except ImportError:
-        from torch.library import impl_abstract as register_fake
-
-
-def _register_fake_impl(
-    op_name: str,
-    fake_impl,
-    *,
-    allow_override: bool = False,
-) -> None:
-    try:
-        register_fake(op_name, allow_override=allow_override)(fake_impl)
-    except TypeError:
-        register_fake(op_name)(fake_impl)
-
-
-def awq_gemm(
+def metax_awq_gemm(
     input: torch.Tensor,
     qweight: torch.Tensor,
     qzeros: torch.Tensor,
@@ -71,15 +47,13 @@ def awq_gemm(
     )
 
 
-# awq to gptq 4bit conversion
-def awq_to_gptq_4bit(qweight: torch.Tensor) -> torch.Tensor:
+def metax_awq_to_gptq_4bit(qweight: torch.Tensor) -> torch.Tensor:
     if envs.VLLM_USE_TRITON_AWQ:
         return qweight
     return torch.ops._C.awq_to_gptq_4bit(qweight)
 
 
-# gptq
-def gptq_gemm(
+def metax_gptq_gemm(
     a: torch.Tensor,
     b_q_weight: torch.Tensor,
     b_gptq_qzeros: torch.Tensor,
@@ -104,34 +78,6 @@ def gptq_gemm(
         perm_space,
         temp_space,
         dtype_bf16,
-    )
-
-
-if hasattr(torch.ops._C, "gptq_gemm"):
-
-    def _gptq_gemm_fake(
-        a: torch.Tensor,
-        b_q_weight: torch.Tensor,
-        b_gptq_qzeros: torch.Tensor,
-        b_gptq_scales: torch.Tensor,
-        b_g_idx: torch.Tensor,
-        use_exllama: bool,
-        bit: int,
-        group_size: int,
-        perm_space: torch.Tensor,
-        temp_space: torch.Tensor,
-        dtype_bf16: bool,
-    ) -> torch.Tensor:
-        return torch.empty(
-            (a.size(0), b_q_weight.size(1)), dtype=a.dtype, device=a.device
-        )
-
-    # Override the upstream vLLM fake impl: MetaX exposes a different
-    # gptq_gemm schema with extra workspace arguments.
-    _register_fake_impl(
-        "_C::gptq_gemm",
-        _gptq_gemm_fake,
-        allow_override=True,
     )
 
 
@@ -176,6 +122,7 @@ def grouped_topk(
     routed_scaling_factor: float,
     bias: torch.Tensor,
     scoring_func: int = 0,
+    is_padding: torch.Tensor | None = None,
 ):
     """
     Perform grouped top-k routing for mixture of experts.
@@ -189,6 +136,7 @@ def grouped_topk(
         routed_scaling_factor: Scaling factor for routing weights
         bias: Bias tensor (e_score_correction_bias). Always fused in kernel.
         scoring_func: 0=none (no activation), 1=sigmoid
+        is_padding: Optional token mask; padded rows get zero weights and -1 IDs.
     """
     if scores.shape[0] == 0:
         return (
@@ -204,6 +152,7 @@ def grouped_topk(
         routed_scaling_factor,
         bias,
         scoring_func,
+        is_padding,
     )
 
 

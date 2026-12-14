@@ -26,10 +26,10 @@ def test_awq_repacked_bf16_weights_match_dense_matmul(device, monkeypatch, token
     zeros = torch.randint(1, 15, (2, out_features), device=device)
     scales = torch.rand(2, out_features, device=device, dtype=dtype) / 16
     input = torch.randn(tokens, in_features, device=device, dtype=dtype)
-    repacked = maca_ops.awq_to_gptq_4bit(_pack_awq(weight))
+    repacked = maca_ops.metax_awq_to_gptq_4bit(_pack_awq(weight))
     assert repacked.shape == (out_features, in_features // 8)
     workspace = torch.zeros(tokens, out_features, device=device, dtype=torch.float32)
-    actual = maca_ops.awq_gemm(
+    actual = maca_ops.metax_awq_gemm(
         input,
         repacked,
         _pack_awq(zeros),

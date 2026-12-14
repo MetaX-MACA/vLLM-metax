@@ -19,6 +19,10 @@ from vllm.model_executor.layers.fused_moe.unquantized_fused_moe_method import (
 
 from vllm.model_executor.layers.quantization import register_quantization_config
 from vllm.model_executor.layers.quantization.base_config import QuantizationConfig
+from vllm.model_executor.layers.quantization.utils.gptq_utils import (
+    is_moe_layer_gptq_quantized,
+    match_dynamic_override,
+)
 
 
 # Remove configs of marlin
@@ -58,6 +62,13 @@ class MacaMoeWNA16Config(MoeWNA16Config):
             linear_config.packed_modules_mapping = self.packed_modules_mapping
             return linear_config.get_quant_method(layer, prefix)
         elif isinstance(layer, RoutedExperts):
+            dynamic = self.full_config.get("dynamic") or {}
+            if match_dynamic_override(dynamic, layer_name=prefix) is False or (
+                not is_moe_layer_gptq_quantized(
+                    prefix, self.full_config.get("modules_in_block_to_quantize") or []
+                )
+            ):
+                return UnquantizedFusedMoEMethod(layer.moe_config)
             return MoeWNA16Method(self, layer.moe_config)
         return None
 
