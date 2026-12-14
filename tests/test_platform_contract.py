@@ -79,7 +79,9 @@ def test_vision_attention_backend_policy(platform):
         "TORCH_SDPA",
     ]
     assert platform.get_vit_attn_backend(64, torch.float16).name == "FLASH_ATTN"
-    assert platform.get_vit_attn_backend(72, torch.float16).name == "TORCH_SDPA"
+    # v0.35 broadened FlashAttention head-size coverage; 31 remains unsupported.
+    assert platform.get_vit_attn_backend(72, torch.float16).name == "FLASH_ATTN"
+    assert platform.get_vit_attn_backend(31, torch.float16).name == "TORCH_SDPA"
 
 
 def test_platform_native_feature_contract(platform):
