@@ -86,7 +86,7 @@ def _fused_post_pre_single_pass_supported() -> bool:
 def mhc_fused_post_pre_split_config(
     num_tokens: int, hidden_size: int, hc_mult: int
 ) -> tuple[int, int, int] | None:
-    """Pick ``(tile_n, n_splits, n_thr)`` for the fused post + pre-norm GEMM.
+    """Pick `(tile_n, n_splits, n_thr)` for the fused post + pre-norm GEMM.
 
     Returns None when a separate post kernel followed by a split-k GEMM is the
     better choice, or when the hidden size does not divide evenly across the
@@ -1203,7 +1203,7 @@ def hc_head_fuse_tilelang(
 class HcPrenormGemmTileLangKernel(
     VllmTileLangJitKernel["HcPrenormGemmTileLangKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1220,7 +1220,7 @@ class HcPrenormGemmTileLangKernel(
             return hc_prenorm_gemm_block_m_tilelang
         return hc_prenorm_gemm_tilelang
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         num_tokens: int,
@@ -1350,7 +1350,7 @@ class HcPrenormGemmTileLangKernel(
 class MhcPreBigFuseTileLangKernel(
     VllmTileLangJitKernel["MhcPreBigFuseTileLangKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1431,7 +1431,7 @@ class MhcPreBigFuseTileLangKernel(
             compile_key.hc_mult,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         hidden_size: int,
@@ -1668,7 +1668,7 @@ class MhcPreBigFuseTileLangKernel(
 
 
 class MhcPostTileLangKernel(VllmTileLangJitKernel["MhcPostTileLangKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1678,7 +1678,7 @@ class MhcPostTileLangKernel(VllmTileLangJitKernel["MhcPostTileLangKernel.Compile
     def kernel() -> Any:
         return mhc_post_tilelang
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         hidden_size: int,
@@ -1760,7 +1760,7 @@ class MhcPostTileLangKernel(VllmTileLangJitKernel["MhcPostTileLangKernel.Compile
 class MhcFusedTileLangKernel(
     VllmTileLangJitKernel["MhcFusedTileLangKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1772,7 +1772,7 @@ class MhcFusedTileLangKernel(
     def kernel() -> Any:
         return mhc_fused_tilelang
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         num_tokens: int,
@@ -1883,7 +1883,7 @@ class MhcFusedTileLangKernel(
 class HcHeadFusedTileLangKernel(
     VllmTileLangJitKernel["HcHeadFusedTileLangKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1894,7 +1894,7 @@ class HcHeadFusedTileLangKernel(
     def kernel() -> Any:
         return hc_head_fuse_tilelang
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         hidden_size: int,
