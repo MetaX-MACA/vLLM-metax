@@ -328,6 +328,39 @@ def finish_issues(state):
         if not sample.get("matrix_rows"):
             errors.append("Baseline model is not bound to spec/tests: " + key)
             continue
+        bound_rows = [
+            state["support_matrix"].get(row_id) for row_id in sample["matrix_rows"]
+        ]
+        if bound_rows and all(
+            row is not None and row.get("status") == "unsupported" for row in bound_rows
+        ):
+            rejected = []
+            for row in bound_rows:
+                row_rejected = False
+                for task in row["tasks"]:
+                    for evidence in store.acceptance._current_evidence(state, task):
+                        report = evidence.get("report", evidence.get("origins", {}))
+                        if (
+                            evidence.get("kind")
+                            in {
+                                "contract",
+                                "e2e",
+                                "batched_test",
+                                "weight_loading",
+                                "distributed",
+                                "graph",
+                            }
+                            and report.get("rejected") is True
+                        ):
+                            row_rejected = True
+                            break
+                    if row_rejected:
+                        break
+                rejected.append(row_rejected)
+            if all(rejected):
+                sample["status"] = "unsupported"
+                sample["verified_signature"] = sample_signature(state, key)
+                continue
         for row_id in sample["matrix_rows"]:
             row = state["support_matrix"].get(row_id)
             if (

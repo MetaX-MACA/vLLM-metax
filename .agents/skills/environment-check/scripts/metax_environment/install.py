@@ -69,6 +69,18 @@ def temporary_requirements(source, journal):
         restore(journal)
 
 
+def sourced_environment_command(source, command):
+    """Source env.sh without exposing its filename as the script's first argument."""
+    return [
+        "bash",
+        "-c",
+        'env_file=$1; shift; argv=("$@"); set --; source "$env_file"; exec "${argv[@]}"',
+        "bash",
+        str(Path(source) / "env.sh"),
+        *command,
+    ]
+
+
 def pip_command(plan, operation, *args):
     python = plan["python"]["executable"]
     probe = subprocess.run(
@@ -180,14 +192,7 @@ def install(run_dir, package):
 
     def run(command, *, metax=False):
         if metax:
-            command = [
-                "bash",
-                "-c",
-                'source "$1" && shift && exec "$@"',
-                "bash",
-                str(source / "env.sh"),
-                *command,
-            ]
+            command = sourced_environment_command(source, command)
         receipt["commands"].append(command)
         prep.write_json(receipt_path, receipt)
         with (run_dir / receipt["log"]).open("a") as log:

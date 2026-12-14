@@ -14,6 +14,7 @@ from metax_upgrade.environment import (
     collect_environment,
     _conda_selection,
     _gpu_identity,
+    _native_package_names,
     _sanitize,
     _runtime_environment,
     _source_identity,
@@ -71,6 +72,26 @@ class RequirementTests(unittest.TestCase):
 
 
 class IdentityTests(unittest.TestCase):
+    def test_native_selection_includes_all_private_image_packages(self):
+        packages = [
+            {"normalized_name": "mixl", "version": "1.0+metax3"},
+            {"normalized_name": "fast-hadamard-transform", "version": "1.0+maca3"},
+            {"normalized_name": "plain", "version": "2.0"},
+        ]
+        selected = _native_package_names(
+            packages, [{"normalized_name": "mcoplib"}]
+        )
+        self.assertEqual(
+            selected,
+            {
+                "mcoplib",
+                "mixl",
+                "fast-hadamard-transform",
+                "vllm",
+                "vllm-metax",
+            },
+        )
+
     def test_same_version_native_replacement_changes_fingerprint(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -120,15 +141,15 @@ class IdentityTests(unittest.TestCase):
             os.environ,
             {
                 "VLLM_PLUGINS": "metax",
-                "VLLM_METAX_SUPPORTS_FP8": "0",
+                "VLLM_METAX_USE_FP8_WO_A": "0",
                 "SERVICE_SECRET": "private",
             },
         ):
             before = _runtime_environment()
-            with patch.dict(os.environ, {"VLLM_METAX_SUPPORTS_FP8": "1"}):
+            with patch.dict(os.environ, {"VLLM_METAX_USE_FP8_WO_A": "1"}):
                 after = _runtime_environment()
         self.assertEqual(before["VLLM_PLUGINS"], "metax")
-        self.assertEqual(after["VLLM_METAX_SUPPORTS_FP8"], "1")
+        self.assertEqual(after["VLLM_METAX_USE_FP8_WO_A"], "1")
         self.assertNotIn("SERVICE_SECRET", before)
         self.assertNotEqual(
             fingerprint({"identity": before}), fingerprint({"identity": after})

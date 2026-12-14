@@ -417,7 +417,32 @@ class PreparationTests(unittest.TestCase):
             }
             prep.verify_identity(plan, report)
 
+    def test_native_identity_compares_only_the_approved_subset(self):
+        report = copy.deepcopy(self.report)
+        report["identity"]["native_files"]["distributions"].append(
+            {"normalized_name": "unapproved-native-extra", "version": "1"}
+        )
+        prep.verify_identity(self.plan, report)
+
+    def test_native_identity_ignores_container_device_id_only(self):
+        native = {
+            "normalized_name": "torch",
+            "version": "2+metax3",
+            "native_files": [
+                {"path": "/x.so", "inode": 7, "device": 10, "size": 3}
+            ],
+        }
+        self.plan["private_native_identity"] = [native]
+        report = copy.deepcopy(self.report)
+        changed = copy.deepcopy(native)
+        changed["native_files"][0]["device"] = 11
+        report["identity"]["native_files"]["distributions"].append(changed)
+        prep.verify_identity(self.plan, report)
+
     def test_private_replacement_host_drift_and_native_replacement_are_blocked(self):
+        native = {"normalized_name": "torch", "version": "2+metax3"}
+        self.plan["private_native_identity"] = [native]
+        self.report["identity"]["native_files"]["distributions"].append(native)
         for change in ("private", "native", "host"):
             report = copy.deepcopy(self.report)
             if change == "private":
@@ -596,6 +621,21 @@ class PreparationTests(unittest.TestCase):
             state["environment"]["confirmation"]["mode"], "preparation-plan"
         )
         self.assertFalse(list(self.run.glob("environment/approval-*")))
+
+    def test_metax_command_sources_env_without_passing_script_as_argument(self):
+        (self.metax / "env.sh").write_text(
+            "export MACA_PATH=${1:-/opt/maca}\n"
+        )
+        command = install.sourced_environment_command(
+            self.metax,
+            [
+                sys.executable,
+                "-c",
+                "import os; print(os.environ['MACA_PATH'])"
+            ],
+        )
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.strip(), "/opt/maca")
 
     def test_no_pip_uses_uv_with_selected_interpreter(self):
         with (

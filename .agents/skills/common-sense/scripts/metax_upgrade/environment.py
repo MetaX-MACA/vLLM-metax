@@ -249,6 +249,23 @@ def _binary_identity(packages: list[dict], selected_names: set[str]) -> dict:
     }
 
 
+def _native_package_names(
+    packages: list[dict], required_entries: list[dict]
+) -> set[str]:
+    """Select the same installed private package set that preparation locks."""
+    selected = {
+        entry["normalized_name"]
+        for entry in required_entries
+        if "normalized_name" in entry
+    } | {"vllm", "vllm-metax"}
+    selected.update(
+        package["normalized_name"]
+        for package in packages
+        if re.search(r"\+(?:metax|maca)", package["version"], re.I)
+    )
+    return selected
+
+
 def read_requirements(path: Path, packages: list[dict]) -> dict:
     """Handle local includes and exact pins; never silently evaluate complex specs."""
     files, entries, issues, active = {}, [], [], set()
@@ -841,13 +858,7 @@ def collect_environment(
         )
     issues.extend(required["issues"])
     native_files = _binary_identity(
-        packages,
-        {
-            entry["normalized_name"]
-            for entry in required["entries"]
-            if "normalized_name" in entry
-        }
-        | {"vllm", "vllm-metax"},
+        packages, _native_package_names(packages, required["entries"])
     )
     issues.extend(native_files["issues"])
     cfg = Path(sys.prefix) / "pyvenv.cfg"

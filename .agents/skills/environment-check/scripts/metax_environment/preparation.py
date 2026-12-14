@@ -273,6 +273,19 @@ def check_sources(plan, preparation=False):
         raise ValueError("MetaX preparation commit changed")
 
 
+def _without_device(rows):
+    """Ignore container-overlay device IDs while retaining file identity tokens."""
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["native_files"] = [
+            {key: value for key, value in native.items() if key != "device"}
+            for native in row.get("native_files", [])
+        ]
+        result.append(item)
+    return result
+
+
 def verify_identity(plan, report):
     """Check Python, host and image-package locks before and after installation."""
     identity = report["identity"]
@@ -294,13 +307,14 @@ def verify_identity(plan, report):
         raise ValueError(
             "Unapproved private packages: " + ", ".join(sorted(missing_locks))
         )
+    native_names = {row["normalized_name"] for row in plan["private_native_identity"]}
     native = [
         row
         for row in identity["native_files"]["distributions"]
-        if row["normalized_name"] in names
+        if row["normalized_name"] in native_names
     ]
-    if sorted(native, key=digest) != sorted(
-        plan["private_native_identity"], key=digest
+    if sorted(_without_device(native), key=digest) != sorted(
+        _without_device(plan["private_native_identity"]), key=digest
     ):
         raise ValueError("Locked image native files changed")
 
