@@ -22,10 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from vllm_metax.models.deepseek_v4.common.vision import (
-    build_packed_merge_metadata,
-    build_packed_vit_metadata,
-)
+from vllm_metax.models.deepseek_v4.common.vision import build_packed_merge_metadata
 from vllm.utils.torch_utils import async_tensor_h2d
 from vllm.v1.worker.encoder_cudagraph_defs import (
     EncoderCudaGraphCaptureInputs,
@@ -239,7 +236,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
         p = config.vision_patch_size
         patches = torch.zeros(total_patches, 3, p, p, device=device, dtype=dtype)
 
-        metadata = build_packed_vit_metadata(
+        metadata = self.vision.build_packed_vit_metadata(
             grids,
             rope_dim=self.vision.rope_dim,
             rope_theta=self.vision.rope_theta,
@@ -281,7 +278,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
 
         # Unpadded: the manager zero-pads patches/cos/sin/merge buffers, and
         # pad_cu_seqlens pads the tail with zero-length sequences.
-        metadata = build_packed_vit_metadata(
+        metadata = self.vision.build_packed_vit_metadata(
             vit_grid,
             rope_dim=self.vision.rope_dim,
             rope_theta=self.vision.rope_theta,

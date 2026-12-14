@@ -54,7 +54,7 @@ def _rmsnorm_row(
 class FusedMTPInputRMSNormKernel(
     VllmTritonJitKernel["FusedMTPInputRMSNormKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         hidden: int
@@ -119,7 +119,7 @@ class FusedMTPInputRMSNormKernel(
                 HIDDEN,
             )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
@@ -235,7 +235,7 @@ class FusedMTPInputRMSNormKernel(
 class MTPSharedHeadRMSNormKernel(
     VllmTritonJitKernel["MTPSharedHeadRMSNormKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         hidden: int
@@ -266,7 +266,7 @@ class MTPSharedHeadRMSNormKernel(
             HIDDEN,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
