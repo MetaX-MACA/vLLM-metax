@@ -105,7 +105,7 @@ vLLM-MetaX also ships released wheels that can be installed directly with pip.
 ### Requirements
 
 - OS: Linux
-- Python: 3.10 or 3.12
+- Python: 3.10 or 3.12; v0.32.0 and newer supports Python 3.12 only
 - Hardware: MetaX C-series
 - SDK: MACA-SDK
 
@@ -165,11 +165,15 @@ The wheels are tightly coupled to specific PyTorch / MACA versions. Depending on
 
     mcoplib does **not** need to be installed separately anymore: it is pulled in automatically when vllm-metax is installed with pip.
 
-=== "v0.28.0 and newer"
+=== "v0.28.0 – v0.30.0"
 
     Nothing to install manually: PyTorch, mcoplib, and the other dependencies are pulled in automatically when vllm-metax is installed.
 
     Verify the pulled-in versions after the wheel install — see the note under [Install vllm-metax](#install-vllm-metax).
+
+=== "v0.32.0 and newer"
+
+    Nothing to install manually: PyTorch, mcoplib, and the other dependencies are pulled in automatically and correctly when vllm-metax is installed.
 
 ### Install vllm
 
@@ -190,9 +194,9 @@ pip install vllm-metax==0.28.0+g666b8f.d20260929.maca3.8.2.401.torch2.10.0 \
     --trusted-host repos.metax-tech.com
 ```
 
-!!! note "v0.28.0 and newer: verify the pulled-in dependency versions"
+!!! note "v0.28.0 – v0.30.0: verify the pulled-in dependency versions"
 
-    For v0.28.0 and newer, the install command above also pulls in PyTorch, mcoplib, and the other dependencies. Some of them may resolve to wrong versions, i.e. their version strings lack the `torch2.10` suffix. The affected packages are:
+    For v0.28.0 – v0.30.0, the install command above also pulls in PyTorch, mcoplib, and the other dependencies. Some of them may resolve to wrong versions, i.e. their version strings lack the `torch2.10` suffix. The affected packages are:
 
     `apex`, `block_sparse_attn`, `torchaudio`, `torchcodec`, `torchvision`, `triton`
 
@@ -205,6 +209,8 @@ pip install vllm-metax==0.28.0+g666b8f.d20260929.maca3.8.2.401.torch2.10.0 \
         --extra-index-url https://pypi.org/simple \
         --trusted-host repos.metax-tech.com
     ```
+
+    From v0.32.0 onwards, these package version issues no longer exist — no verification or reinstallation is needed.
 
 ### Check the environment
 

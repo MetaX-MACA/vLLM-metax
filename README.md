@@ -76,7 +76,7 @@ vLLM MetaX currently supports deployment only with Docker images released by the
 
 > The Dockerfile for other OS environments is still under testing.
 
-If you want to develop, debug, or test the latest features in vllm-metax, you may need to build it from source. Please follow this [*source build tutorial*](https://vllm-metax.readthedocs.io/en/v0.13.0/getting_started/installation/maca.html).
+If you want to develop, debug, or test the latest features in vllm-metax, you may need to build it from source. Please follow this [*source build tutorial*](https://vllm-metax.readthedocs.io/en/latest/getting_started/installation/index.html#build-from-source).
 
 ## Branch
 
@@ -88,7 +88,7 @@ vllm-metax has three kinds of branches.
 - **releases/vX.Y.Z**: release branches created from `v0.1x.0-dev`, indicating that the corresponding vllm-metax development branch has been fully tested and released.
   > For example, vllm-metax's `releases/v0.1x.0` corresponds to vLLM's `releases/v0.1x.0`. The same naming rule applies to tags.
 
-For more details, please check the [Quickstart Guide](https://vllm-metax.readthedocs.io/en/latest/getting_started/quickstart.html).
+For more details, please check the [Quickstart Guide](https://vllm-metax.readthedocs.io/en/latest/getting_started/quickstart/index.html).
 
 ## License
 
