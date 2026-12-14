@@ -8,6 +8,7 @@
 #     to exceed the target rather than starving them. Other modes delegate.
 #
 # Affected versions: vLLM 0.34.0 Scheduler.schedule RUNNING/WAITING allocation
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     paths. No installed vLLM source files are modified.
 #
 # Remove at: Native PP balancing passes the MetaX correctness/throughput matrix

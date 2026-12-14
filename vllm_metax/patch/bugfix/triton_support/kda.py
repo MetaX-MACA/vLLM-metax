@@ -5,6 +5,7 @@
 # Note: Limit Triton autotune `num_warps` for KDA kernels on MACA.
 #
 # Affected versions: vLLM 0.32.0 (5df63a7203cd), reviewed 2026-10-21.
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Upstream autotuning excludes warp counts unsupported by MACA.
 # -----------------------------------------------------------------------------

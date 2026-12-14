@@ -7,6 +7,7 @@
 #     tokenizer.json. Keep native initialization when no serialized file is supplied.
 #
 # Affected versions: Transformers 5.17.0 and 5.19.0; reviewed 2026-10-12.
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Transformers Llama native-format conversion preserves the complete
 #     serialized tokenizer backend, including its decoder and pre-tokenizer.

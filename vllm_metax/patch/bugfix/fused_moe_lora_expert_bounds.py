@@ -7,6 +7,7 @@
 #     Pass the weight expert count before forming expert-specific weight pointers.
 #
 # Affected versions: vLLM 0.33.0 (4ba787ec9959).
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: The upstream small-batch kernel checks both expert bounds.
 # -----------------------------------------------------------------------------
@@ -35,6 +36,7 @@ def _fused_moe_lora_small_batch_kernel(
     expert_ids_ptr,  # (num_tokens * top_k_num,)
     token_lora_mapping_ptr,  # (num_tokens,)
     adapter_enabled_ptr,
+    row_map_ptr,
     # ---- dims ----
     N,
     K,
@@ -76,6 +78,7 @@ def _fused_moe_lora_small_batch_kernel(
     NUM_SLICES: tl.constexpr,
     NUM_EXPERTS: tl.constexpr,
     EVEN_K: tl.constexpr,
+    HAS_ROW_MAP: tl.constexpr,
 ):
     """Persistent fused MoE-LoRA kernel for naive_block_assignment inputs.
 
@@ -125,6 +128,13 @@ def _fused_moe_lora_small_batch_kernel(
         valid = valid & (enabled != 0)
         expert_id = tl.load(expert_ids_ptr + pair_idx)
         valid = valid & (expert_id >= 0) & (expert_id < NUM_EXPERTS)
+        if HAS_ROW_MAP:
+            out_row = tl.load(row_map_ptr + pair_idx)
+            valid = valid & (out_row >= 0)
+            x_row = out_row if MUL_ROUTED_WEIGHT else pair_idx // token_mapping_factor
+        else:
+            out_row = pair_idx
+            x_row = pair_idx // token_mapping_factor
 
         if valid:
             cur_A_ptr = tl.load(A_ptrs + slice_id).to(
@@ -136,7 +146,6 @@ def _fused_moe_lora_small_batch_kernel(
             A_base = cur_A_ptr + lora_id * stride_A_lora + expert_id * stride_A_expert
             B_base = cur_B_ptr + lora_id * stride_B_lora + expert_id * stride_B_expert
 
-            x_row = pair_idx // token_mapping_factor
             x_row_ptr = x_ptr + x_row * stride_xm
 
             # SHRINK GEMV (once per program; reused across n_tiles_per_program
@@ -176,7 +185,7 @@ def _fused_moe_lora_small_batch_kernel(
             # tl.static_range) so a single compiled kernel handles every
             # chunk size — see the note on the kernel signature.
             n_tile_start = n_chunk_idx * n_tiles_per_program
-            out_row_ptr = out_ptr + slice_id * slice_n_offset + pair_idx * stride_om
+            out_row_ptr = out_ptr + slice_id * slice_n_offset + out_row * stride_om
 
             if MUL_ROUTED_WEIGHT:
                 moe_w = tl.load(topk_weights_ptr + pair_idx).to(tl.float32)
@@ -227,6 +236,7 @@ def _run_fused_moe_lora_small_batch(
     adapter_enabled: torch.Tensor,
     mul_routed_weight: bool,
     add_inputs: bool = True,
+    row_map: torch.Tensor | None = None,
 ) -> None:
     """Small-batch GEMV-style wrapper. Naive-block-assignment inputs only.
 
@@ -314,6 +324,7 @@ def _run_fused_moe_lora_small_batch(
         expert_ids_flat,
         token_lora_mapping,
         adapter_enabled,
+        row_map,
         N_per_slice,
         K,
         top_k_num,
@@ -344,6 +355,7 @@ def _run_fused_moe_lora_small_batch(
         BLOCK_K=BLOCK_K,
         NUM_SLICES=num_slices,
         NUM_EXPERTS=num_experts,
+        HAS_ROW_MAP=row_map is not None,
         num_warps=nw,
         num_stages=ns,
     )

@@ -6,6 +6,7 @@
 #     StaticEplbRecorder owns operations; upstream owns loading and suppression.
 #
 # Affected versions: Reviewed vLLM v0.34.0 (62d4bc3c7e).
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Native EPLB provides static placement import/export lifecycle hooks.
 # -----------------------------------------------------------------------------

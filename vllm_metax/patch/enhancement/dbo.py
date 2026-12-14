@@ -8,6 +8,7 @@
 #       the compute/communication SM allocation can be initialized.
 #
 # Affected versions: vLLM 0.30.0 (ced6857afa0e), reviewed 2026-10-12.
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Upstream SM control accepts CUDA-like out-of-tree platforms.
 # -----------------------------------------------------------------------------

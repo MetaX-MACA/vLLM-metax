@@ -7,6 +7,7 @@
 #     experts, and the string dtype that descriptor carries.
 #
 # Affected versions: vLLM 0.33.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (4ba787ec9959e566d3b587a796dff07673324da5).
 #
 # Remove at: Upstream supports MetaX per-token INT8 quantization and the W4A8 descriptor

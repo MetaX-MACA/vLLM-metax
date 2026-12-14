@@ -6,6 +6,7 @@
 #     Target EPLB has no static file lifecycle; reuse its policy and map commits.
 #
 # Affected versions: Reviewed vLLM v0.33.0 (4ba787ec9959).
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Native EPLB supports static placement import and synchronized export.
 # -----------------------------------------------------------------------------
@@ -18,11 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import torch
+from vllm.distributed.eplb.policy import EplbStats
 from vllm.distributed.eplb.eplb_communicator import (
     NixlEplbCommunicator,
     TorchDistGlooStagedEplbCommunicator,
 )
-from vllm.distributed.eplb.eplb_state import _commit_eplb_maps
 from vllm.distributed.eplb.rebalance_execute import (
     move_from_buffer,
     move_to_buffer,
@@ -233,7 +234,7 @@ class StaticEplbRecorder:
             if torch.equal(state.physical_to_logical_map.cpu(), mapping):
                 continue
             self._rearrange_expert_weights(state, mapping, group)
-            _commit_eplb_maps(state, mapping)
+            state._commit_eplb_maps(mapping)
         torch.distributed.barrier(group=group)
         if group.rank() == 0:
             logger.info("Loaded static EPLB placement from %s", path)
@@ -295,11 +296,13 @@ class StaticEplbRecorder:
             # NOTE(metax): Export is a one-time host policy evaluation.
             with gpu_sync_allowed():
                 placement = eplb_state.policy.rebalance_experts(
-                    logical_load.cpu(),
-                    model.num_physical_experts,
-                    model.num_expert_groups,
-                    num_nodes,
-                    group.size(),
+                    EplbStats(
+                        global_expert_load_window=logical_load.cpu(),
+                        num_replicas=model.num_physical_experts,
+                        num_groups=model.num_expert_groups,
+                        num_nodes=num_nodes,
+                        num_gpus=group.size(),
+                    ),
                     state.physical_to_logical_map.cpu(),
                 )
             placement = validate_physical_to_logical_map(

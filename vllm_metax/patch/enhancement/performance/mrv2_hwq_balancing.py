@@ -10,6 +10,7 @@
 #     VLLM_METAX_DISABLE_ASYNC_OUTPUT=0.
 #
 # Affected versions: vLLM v0.33.0 (GPUModelRunner.sample_tokens and AsyncOutput).
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: A supported MACA runtime no longer shows the same-pipe wait
 #     regression with MRV2 asynchronous output and no balancing tag.

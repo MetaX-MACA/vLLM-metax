@@ -114,3 +114,32 @@ def test_kimi_patch_preserves_target_signature():
         "vllm_config",
         "use_sequence_parallel",
     ]
+
+
+def test_draft_overrides_remain_picklable_and_apply_metax_dictionary_inheritance():
+    import pickle
+    from transformers import PretrainedConfig
+    from vllm.config.speculative import SpeculativeConfig
+
+    override = SpeculativeConfig.compose_draft_hf_overrides(
+        {"num_hidden_layers": 2, "rope_theta": 1000.0}, None
+    )
+    restored = pickle.loads(pickle.dumps(override))
+    config = PretrainedConfig(
+        architectures=["TestDraftModel"], num_hidden_layers=8, rope_theta=10000.0
+    )
+    result = restored(config)
+    assert result.num_hidden_layers == 2
+    assert result.rope_theta == 1000.0
+
+
+def test_joyai_draft_override_preserves_dense_mtp_identity():
+    from transformers import PretrainedConfig
+    from vllm.config.speculative import SpeculativeConfig
+
+    config = PretrainedConfig(
+        model_type="joyai_llm_flash", architectures=["JoyAIDraftModel"]
+    )
+    result = SpeculativeConfig.hf_config_override(config, None)
+    assert result.joyai_dense_mtp is True
+    assert result.model_type == "deepseek_mtp"

@@ -9,6 +9,7 @@
 #     decoder selects its dense MTP layer after the model-type rewrite.
 #
 # Affected versions: vLLM 0.33.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (4ba787ec9959e566d3b587a796dff07673324da5).
 #
 # Remove at: Upstream supports inheriting dictionary HF overrides when constructing
@@ -53,28 +54,9 @@ def hf_config_override(
     hf_config: PretrainedConfig,
     transformers_mtp_overrides: dict[str, Any] | None = None,
 ) -> PretrainedConfig:
-    """Preserve standalone DSpark and JoyAI dense-MTP checkpoint identity."""
+    """Preserve JoyAI dense-MTP identity while delegating target rewrites."""
     if transformers_mtp_overrides is not None:
         return _original_hf_config_override(hf_config, transformers_mtp_overrides)
-    if "DSparkMiniMaxDraftModel" in (getattr(hf_config, "architectures", None) or []):
-        quantization = getattr(hf_config, "quantization_config", None)
-        hf_config = getattr(hf_config, "text_config", hf_config)
-        if (
-            quantization is not None
-            and getattr(hf_config, "quantization_config", None) is None
-        ):
-            hf_config.quantization_config = copy.deepcopy(quantization)
-        dflash = dict(getattr(hf_config, "dflash_config", None) or {})
-        dflash.setdefault("causal", False)
-        hf_config.model_type = "minimax_m3_dspark"
-        hf_config.update(
-            {
-                "architectures": ["DSparkMiniMaxDraftModel"],
-                "dflash_config": dflash,
-                "markov_rank": hf_config.dspark_markov_rank,
-            }
-        )
-        return hf_config
     if hf_config.model_type == "joyai_llm_flash":
         # The MACA decoder needs this identity after the upstream type rewrite
         # to distinguish JoyAI's dense MTP layer from its routed backbone.

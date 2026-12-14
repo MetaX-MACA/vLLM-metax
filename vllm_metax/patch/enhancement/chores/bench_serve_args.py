@@ -6,6 +6,7 @@
 #     sampling while preserving upstream argument registration and explicit user values.
 #
 # Affected versions: vLLM 0.30.0 (ced6857afa0e), reviewed 2026-10-12.
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: MetaX benchmark policy adopts the upstream temperature default instead of
 #     requiring deterministic sampling by default.

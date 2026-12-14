@@ -10,6 +10,7 @@
 #       custom tokenizers can be loaded.
 #
 # Affected versions: Transformers >= 5.0; reviewed with 5.19.0 on 2026-10-12.
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Affected remote tokenizer repositories stop importing bytes_to_unicode from
 #     the removed Transformers GPT-2 module path.

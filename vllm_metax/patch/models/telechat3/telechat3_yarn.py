@@ -8,6 +8,7 @@
 #       length of 32768 with factor=4 remains 32768, rather than 131072.
 #
 # Affected versions: vLLM 0.33.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (4ba787ec9959e566d3b587a796dff07673324da5).
 #
 # Remove at: Upstream maximum-length derivation recognizes telechat3-yarn as YaRN.

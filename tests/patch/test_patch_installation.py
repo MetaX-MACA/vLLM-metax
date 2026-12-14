@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 import importlib
+import inspect
+import os
 import sys
 from pathlib import Path
 
@@ -22,6 +24,17 @@ PATCH_MODULES = sorted(
 
 @pytest.mark.parametrize("module_name", PATCH_MODULES)
 def test_every_plugin_patch_module_is_activated(module_name):
+    conditional_features = {
+        "vllm_metax.patch.enhancement.performance.mooncake_early_ready": (
+            "VLLM_METAX_MOONCAKE_EARLY_READY"
+        ),
+        "vllm_metax.patch.enhancement.performance.packed_moe_adapter": (
+            "VLLM_METAX_SOURCE_PACKED_MOE"
+        ),
+    }
+    feature = conditional_features.get(module_name)
+    if feature is not None and not os.getenv(feature):
+        pytest.skip(f"{feature} enables this optional patch")
     assert module_name in sys.modules
 
 
@@ -79,3 +92,20 @@ def test_lora_kernel_bounds_wrapper_is_installed():
 
     assert upstream._run_fused_moe_lora_small_batch is plugin._run_fused_moe_lora_small_batch
     assert upstream._fused_moe_lora_small_batch_kernel is plugin._fused_moe_lora_small_batch_kernel
+
+
+def test_synchronous_async_output_keeps_target_constructor_contract():
+    from vllm_metax.patch.enhancement.MRV2 import model_runner
+
+    assert list(
+        inspect.signature(model_runner.SynchronousAsyncOutput).parameters
+    ) == list(inspect.signature(model_runner._original_async_output).parameters)
+
+
+def test_small_batch_lora_patch_preserves_row_map_contract():
+    from vllm.lora.ops.triton_ops import fused_moe_lora_op
+
+    parameters = inspect.signature(
+        fused_moe_lora_op._run_fused_moe_lora_small_batch
+    ).parameters
+    assert "row_map" in parameters

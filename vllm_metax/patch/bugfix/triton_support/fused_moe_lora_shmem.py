@@ -23,6 +23,7 @@
 #     would spread to unrelated `current_platform` callers.
 #
 # Affected versions: vLLM 0.30.0 (ced6857afa0e), ported 2026-10-15 from
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     mx/v0.29.0-dev (98dff2a81d, verified 2026-09-29).
 #
 # Remove at: Upstream derives the pipeline depth from a shared memory limit that

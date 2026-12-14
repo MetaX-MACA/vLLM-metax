@@ -9,6 +9,7 @@
 #     import cache and parent package. This is infrastructure, not an upstream bug fix.
 #
 # Affected versions: MetaX patch infrastructure with vLLM 0.30.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (ced6857afa0e); module redirection reviewed on 0.32.0 (5df63a7203).
 #
 # Remove at: All MetaX runtime patches migrate to native upstream extension points or

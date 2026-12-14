@@ -6,6 +6,7 @@
 #     This module does not patch upstream symbols or mutate live expert state.
 #
 # Affected versions: Reviewed vLLM v0.33.0 (4ba787ec9959).
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Native EPLB provides equivalent static placement file I/O.
 # -----------------------------------------------------------------------------
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from vllm.distributed.eplb.policy import EplbStats
 
 
 def read_eplb_file(path: str | Path) -> dict[str, Any]:
@@ -187,11 +189,13 @@ def map_from_payload(
         if bool((~torch.isfinite(counts) | (counts < 0)).any()):
             raise ValueError("logical_count must be finite and nonnegative")
         raw_map = policy.rebalance_experts(
-            counts,
-            num_physical_experts,
-            num_groups,
-            num_nodes,
-            ep_size,
+            EplbStats(
+                global_expert_load_window=counts,
+                num_replicas=num_physical_experts,
+                num_groups=num_groups,
+                num_nodes=num_nodes,
+                num_gpus=ep_size,
+            ),
             old_map.cpu(),
         )
     else:

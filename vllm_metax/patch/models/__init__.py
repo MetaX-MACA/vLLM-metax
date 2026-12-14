@@ -6,6 +6,7 @@
 #     the affected model; shared runtime fixes stay in bugfix or enhancement.
 #
 # Affected versions: MetaX patch activation with vLLM 0.32.0 (5df63a7203cd),
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     reviewed 2026-11-04. Child headers describe their own restrictions.
 #
 # Remove at: All child patches migrate to native extension points or their

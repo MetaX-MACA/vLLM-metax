@@ -7,6 +7,7 @@
 #     SGL requires precompiled kernels; source builds use native grouped-topk.
 #
 # Affected versions: vLLM 0.32.0 (5df63a7203cd), reviewed 2026-10-27.
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Upstream routing dispatch supports the MetaX fused grouped-topk kernels
 #     through a native extension point.
@@ -18,7 +19,6 @@ import torch
 
 from vllm import envs as envs
 from vllm._aiter_ops import rocm_aiter_ops
-from vllm.forward_context import get_forward_context, is_forward_context_available
 from vllm.model_executor.layers.fused_moe.experts.rocm_aiter_moe import (
     rocm_aiter_grouped_topk,
 )
@@ -26,6 +26,9 @@ from vllm.model_executor.layers.fused_moe.router.fused_topk_bias_router import (
     fused_topk_bias,
 )
 from vllm.model_executor.layers.fused_moe.router.fused_topk_router import fused_topk
+from vllm.model_executor.layers.fused_moe.router.base_router import (
+    get_moe_padding_mask,
+)
 from vllm.model_executor.utils import maybe_disable_graph_partition
 from vllm.platforms import current_platform
 
@@ -291,15 +294,12 @@ def _compute_routing(
         e_score_correction_bias=self.e_score_correction_bias,
     )
 
-    if (
-        self.skip_padding
-        and envs.VLLM_MOE_SKIP_PADDING
-        and is_forward_context_available()
-    ):
-        is_padding = get_forward_context().is_padding
-        if is_padding is not None:
-            is_padding = is_padding[: topk_ids.shape[0]].unsqueeze(1)
-            topk_weights = topk_weights.masked_fill(is_padding, 0)
-            topk_ids = topk_ids.masked_fill(is_padding, -1)
+    is_padding = (
+        get_moe_padding_mask(router_logits.shape[0]) if self.masks_padding else None
+    )
+    if is_padding is not None:
+        is_padding = is_padding[: topk_ids.shape[0]].unsqueeze(1)
+        topk_weights = topk_weights.masked_fill(is_padding, 0)
+        topk_ids = topk_ids.masked_fill(is_padding, -1)
 
     return topk_weights, topk_ids

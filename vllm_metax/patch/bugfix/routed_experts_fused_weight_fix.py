@@ -39,6 +39,7 @@
 #          weights and leaves the per-channel scales in the transposed layout.
 #
 # Affected versions: Originally vLLM 0.29.1.dev0 (98dff2a81d); reviewed against
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     vLLM 9eba576dde on 2026-10-19.
 #
 # Remove at: Remove once upstream normalizes the per-channel scales of

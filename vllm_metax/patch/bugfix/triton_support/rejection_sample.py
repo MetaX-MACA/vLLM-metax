@@ -21,6 +21,7 @@
 #       logits, request state, resample blocks and sampled output slots.
 #
 # Affected versions: Historical MACA reproductions on vLLM 0.29.0/0.30.0;
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     source and launch contracts reviewed on v0.34.0
 #     (62d4bc3c7e33b1b6c906e233e6af2d3506c482ca).
 #     This review does not establish native GPU numerical correctness.

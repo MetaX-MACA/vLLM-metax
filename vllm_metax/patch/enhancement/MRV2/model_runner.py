@@ -8,6 +8,7 @@
 #     is installed only when VLLM_METAX_DISABLE_ASYNC_OUTPUT is truthy.
 #
 # Affected versions: vLLM v0.33.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (4ba787ec9959e566d3b587a796dff07673324da5).
 #
 # Remove at: The upstream model runner supports disabling the target output
@@ -18,6 +19,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import functools
 from typing import TYPE_CHECKING, Any
 
@@ -52,6 +54,9 @@ class SynchronousAsyncOutput(AsyncModelRunnerOutput):
         copy_stream: torch.cuda.Stream,
         check_ep_fault: bool,
         pending_aux_output: PendingAuxOutput | None,
+        num_drafted_tokens_per_req: torch.Tensor | None = None,
+        num_verified_tokens_per_req: torch.Tensor | None = None,
+        take_kv_transfer_results: Callable[[ModelRunnerOutput], None] | None = None,
     ) -> None:
         # The target implementation owns the complete v0.33 output conversion
         # and fault handling. Reusing the main stream removes the extra copy
@@ -64,6 +69,9 @@ class SynchronousAsyncOutput(AsyncModelRunnerOutput):
             copy_stream=main_stream,
             check_ep_fault=check_ep_fault,
             pending_aux_output=pending_aux_output,
+            num_drafted_tokens_per_req=num_drafted_tokens_per_req,
+            num_verified_tokens_per_req=num_verified_tokens_per_req,
+            take_kv_transfer_results=take_kv_transfer_results,
         )
 
     def get_output(self) -> ModelRunnerOutput:

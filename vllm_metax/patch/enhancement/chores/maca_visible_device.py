@@ -5,6 +5,7 @@
 # Note: Add `MACA_VISIBLE_DEVICES` handling alongside `CUDA_VISIBLE_DEVICES`.
 #
 # Affected versions: vLLM 0.33.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (4ba787ec9959e566d3b587a796dff07673324da5).
 #
 # Remove at: Upstream worker launch propagates MACA_VISIBLE_DEVICES natively and

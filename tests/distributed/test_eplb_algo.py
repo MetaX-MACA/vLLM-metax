@@ -4,6 +4,7 @@
 import pytest
 import torch
 
+from vllm.distributed.eplb.policy import EplbStats
 from vllm.distributed.eplb.policy.default import DefaultEplbPolicy
 
 from vllm_metax.patch.enhancement.static_eplb.placement import (
@@ -53,7 +54,16 @@ def test_exported_eplb_counts_rebalance_the_selected_model(tmp_path, format):
         old_map=old_map,
         policy=policy,
     )
-    expected = policy.rebalance_experts(counts.sum(dim=0), 6, 1, 1, 2, old_map)
+    expected = policy.rebalance_experts(
+        EplbStats(
+            global_expert_load_window=counts.sum(dim=0),
+            num_replicas=6,
+            num_groups=1,
+            num_nodes=1,
+            num_gpus=2,
+        ),
+        old_map,
+    )
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
 
 

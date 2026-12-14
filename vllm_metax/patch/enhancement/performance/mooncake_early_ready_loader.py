@@ -5,6 +5,7 @@
 # native transfer engine during general plugin registration can corrupt native
 # teardown even for runs that do not use a KV connector.
 # Affected versions: vLLM 0.30.0 (ced6857afa0e).
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 # Remove at: upstream provides ready notifications without batch metadata.
 """Install early-ready only when the built-in Mooncake connector is selected."""
 

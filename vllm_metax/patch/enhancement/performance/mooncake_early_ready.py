@@ -20,6 +20,7 @@
 #       early message only means the old (slower) behaviour.
 #
 # Affected versions: v0.30.0 (ced6857afa0e)
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #
 # Remove at: Remove after the upstream Mooncake connector delivers the "ready to
 #            send" event to the workers without waiting for the next batch.

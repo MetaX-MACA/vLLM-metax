@@ -9,6 +9,7 @@
 #     Source-kernel mode leaves the native sampler installed without MCOPLIB.
 #
 # Affected versions: Reviewed vLLM 0.33.0
+# Reviewed against: vLLM v0.35.0 (4cc0dd4cb95e7cbe783e2532778520cfda95b914).
 #     (4ba787ec9959e566d3b587a796dff07673324da5), MCOPLIB 0.4.14.
 #
 # Remove at: vLLM provides an equivalent optimized sampler or a sampling-kernel
