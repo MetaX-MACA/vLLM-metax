@@ -104,6 +104,7 @@ from vllm.model_executor.models.utils import (
 from vllm_metax.models.vision import (
     VisionEncoderInfo,
     VisionFeatureSelectStrategy,
+    _RootConfig,
     get_fp8_padded_hidden_size,
     is_vit_use_data_parallel,
     resolve_visual_encoder_outputs,
@@ -444,7 +445,7 @@ class PixtralEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
         )
         # Graph replays only handle pixel inputs, not precomputed embeddings.
         mm_config = self.multimodal_config
-        pixels_only = mm_config is None or not mm_config.enable_mm_embeds
+        pixels_only = mm_config is None or not mm_config.is_mm_embeds_enabled("image")
         return EncoderCudaGraphConfig(
             modalities=["image"] if graph_safe and pixels_only else [],
             buffer_keys=[
@@ -456,6 +457,9 @@ class PixtralEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
                 "merge_indices",
             ],
             out_hidden_size=self.config.text_config.hidden_size,
+            padding_logics=MMEncoderAttention.get_cu_seqlens_padding_logics(
+                tower.attn_backend, "cu_seqlens"
+            ),
         )
 
     def get_encoder_cudagraph_budget_range(
@@ -573,17 +577,17 @@ class PixtralEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
 
     def encoder_cudagraph_forward(
         self,
-        inputs: dict[str, torch.Tensor],
+        values: dict[str, torch.Tensor],
         path: str = "default",
     ) -> torch.Tensor:
         features = self.encoder_cudagraph_vision_tower.forward_packed(
-            inputs["patches"],
-            inputs["positions"],
-            inputs["cu_seqlens"],
-            inputs["max_seqlen"],
-            inputs.get("sequence_lengths"),
+            values["patches"],
+            values["positions"],
+            values["cu_seqlens"],
+            values["max_seqlen"],
+            values.get("sequence_lengths"),
         )
-        return self.project_packed_image_features(features, inputs.get("merge_indices"))
+        return self.project_packed_image_features(features, values.get("merge_indices"))
 
     def encoder_eager_forward(
         self,
@@ -963,7 +967,7 @@ class PixtralForConditionalGeneration(
 
 
 # Vision encoder
-@dataclass
+@dataclass(slots=True)
 class VisionEncoderArgs:
     hidden_size: int
     num_channels: int
@@ -1551,6 +1555,15 @@ def get_sub_grids(
 
 
 class PixtralHFEncoderInfo(VisionEncoderInfo[PixtralVisionConfig]):
+    def __init__(
+        self,
+        hf_config: _RootConfig[PixtralVisionConfig],
+        image_size: int | None = None,
+    ) -> None:
+        super().__init__(hf_config)
+        # The image processor's `size["longest_edge"]`, if given
+        self.image_size = image_size or self.vision_config.image_size
+
     def get_num_image_tokens(
         self,
         *,
@@ -1564,7 +1577,7 @@ class PixtralHFEncoderInfo(VisionEncoderInfo[PixtralVisionConfig]):
         return ncols * nrows
 
     def get_image_size(self) -> int:
-        return self.vision_config.image_size
+        return self.image_size
 
     def get_patch_size(self) -> int:
         # spatial_merge_size is needed for Mistral3
