@@ -8,50 +8,6 @@ import torch
 # Import upstream registrations before inspecting the actually selected binary.
 from vllm import _custom_ops as _ops  # noqa: F401
 
-# NOTE(metax): Fail early for an unknown native ABI rather than retrying a
-# possibly mutating operator after a TypeError in the token execution path.
-_ARGUMENTS = tuple(
-    argument.name
-    for argument in torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert.default._schema.arguments
-)
-_HAS_WRITE_QKV = _ARGUMENTS[-1:] == ("write_qkv",)
-_HAS_KV_SCALES = (_ARGUMENTS[-3:-1] if _HAS_WRITE_QKV else _ARGUMENTS[-2:]) == (
-    "kv_k_scale",
-    "kv_v_scale",
-)
-_BASE_ARGUMENTS = (
-    "qkv",
-    "q_norm_weight",
-    "k_norm_weight",
-    "cos_sin_cache",
-    "positions",
-    "num_heads",
-    "num_kv_heads",
-    "rotary_dim",
-    "eps",
-    "index_q_norm_weight",
-    "index_k_norm_weight",
-    "num_index_heads",
-    "slot_mapping",
-    "index_slot_mapping",
-    "kv_cache",
-    "index_cache",
-    "block_size",
-    "q_out",
-    "index_q_out",
-    "kv_cache_dtype",
-    "skip_index_branch",
-    "q_fp8_out",
-    "q_fp8_scale",
-)
-_SUPPORTED_ARGUMENTS = (
-    _BASE_ARGUMENTS,
-    _BASE_ARGUMENTS + ("kv_k_scale", "kv_v_scale"),
-    _BASE_ARGUMENTS + ("kv_k_scale", "kv_v_scale", "write_qkv"),
-)
-if _ARGUMENTS not in _SUPPORTED_ARGUMENTS:
-    raise RuntimeError(f"Unsupported MiniMax preprocessing ABI: {_ARGUMENTS}")
-
 
 def fused_minimax_m3_qknorm_rope_kv_insert(
     qkv: torch.Tensor,
@@ -121,7 +77,7 @@ def fused_minimax_m3_qknorm_rope_kv_insert(
     in-place q/k/index writes while still producing FP8 q, gathered index_q and
     cache updates for callers that consume only those outputs.
     """
-    args = (
+    torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert(
         qkv,
         q_norm_weight,
         k_norm_weight,
@@ -145,29 +101,7 @@ def fused_minimax_m3_qknorm_rope_kv_insert(
         skip_index_branch,
         q_fp8_out,
         q_fp8_scale,
+        kv_k_scale,
+        kv_v_scale,
+        write_qkv,
     )
-    # Inspect the loaded operator rather than inferring its ABI from a package
-    # version. This keeps the model-local entry point usable with older mcoplib
-    # builds while source kernels expose the v0.34 write_qkv argument.
-    if _HAS_WRITE_QKV:
-        torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert(
-            *args, kv_k_scale, kv_v_scale, write_qkv
-        )
-    elif _HAS_KV_SCALES:
-        if not write_qkv:
-            raise ValueError("The loaded MiniMax kernel does not support write_qkv")
-        torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert(
-            *args, kv_k_scale, kv_v_scale
-        )
-    else:
-        if (
-            kv_k_scale is not None
-            or kv_v_scale is not None
-            or kv_cache_dtype == "nvfp4"
-        ):
-            raise ValueError(
-                "The loaded MiniMax kernel does not support NVFP4 KV scales"
-            )
-        if not write_qkv:
-            raise ValueError("The loaded MiniMax kernel does not support write_qkv")
-        torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert(*args)
