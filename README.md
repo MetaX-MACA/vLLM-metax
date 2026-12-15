@@ -25,6 +25,7 @@ vLLM MetaX Plugin
 
 *Latest News* 🔥
 
+- [2026/11] Released vllm-metax **v0.30.0** 🚀 — aligned with vLLM *v0.30.0*, the GPUs are still waiting for their holiday break🎄.
 - [2026/11] Released vllm-metax **v0.29.0** 😎 — aligned with vLLM *v0.29.0*, updated!
 - [2026/10] Released vllm-metax **v0.28.0** 🚀 — aligned with vLLM *v0.28.0*, the holiday enjoyment has come to an end😭.
 - [2026/9] Released vllm-metax **v0.27.0** 🚀 — aligned with vLLM *v0.27.0*, happy National Day🎉!
