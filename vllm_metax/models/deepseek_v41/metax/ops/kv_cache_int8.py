@@ -635,7 +635,10 @@ def _rope_quant_insert_kernel(
 
     slot = tl.load(cache_slots + rows, m, other=-1)
     position = tl.load(positions + rows, m, other=0)
-    valid = m & (slot >= 0) & ((position + 1) % COMPRESS_RATIO == 0)
+    # Compressed slots are computed independently of the ring and can still
+    # point into the null page, whose latent was never produced.
+    first_slot: tl.constexpr = CACHE_BLOCK if COMPRESS_RATIO > 1 else 0
+    valid = m & (slot >= first_slot) & ((position + 1) % COMPRESS_RATIO == 0)
     vmask = valid[:, None]
 
     base = rows[:, None].to(tl.int64) * 512
@@ -1142,7 +1145,8 @@ def _indexer_k_norm_rope_quant_store_kernel(
     tok_valid = tok < num_tokens
     slots = tl.load(kv_slot_mapping_ptr + tok, mask=tok_valid, other=-1)
     positions = tl.load(positions_ptr + tok, mask=tok_valid, other=0)
-    active = tok_valid & (slots >= 0)
+    first_slot = kv_cache_block_size if COMPRESS_RATIO > 1 else 0
+    active = tok_valid & (slots >= first_slot)
     if COMPRESS_RATIO != 1:
         # Only the last token of a group publishes that group's index key.
         active = active & (((positions + 1) % COMPRESS_RATIO) == 0)
