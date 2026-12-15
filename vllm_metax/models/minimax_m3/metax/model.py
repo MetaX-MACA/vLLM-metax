@@ -181,13 +181,16 @@ _GEMM_RS_MIN_TOKENS = 1024
 def _supports_qkv_fused_epilogue(attn: "MiniMaxM3SparseAttention") -> bool:
     """Whether minimax_m3_qkv_index_fused_epilogue can replace this layer's
     qkv_proj + norm/RoPE/cache-insert chain."""
+    if not (
+        current_platform.is_cuda() and current_platform.is_device_capability_family(100)
+    ):
+        return False
+
     from vllm.model_executor.kernels.linear.mxfp8.flashinfer import (
         FlashInferCutedslMxfp8LinearKernel,
         FlashInferCutlassMxfp8LinearKernel,
     )
 
-    if not current_platform.is_device_capability_family(100):
-        return False
     # Both keep the weight K-major and its scales F8_128x4-swizzled.
     kernel = getattr(attn.qkv_proj.quant_method, "kernel", None)
     if not isinstance(
@@ -530,18 +533,22 @@ class MiniMaxM3MLP(nn.Module):
             alpha=config.swiglu_alpha,
             beta=1.0,
         )
-        from vllm_metax.models.minimax_m3.metax.ops import dense_gemm1_mxfp8
-
-        # At or below the shared-experts stream threshold the persistent kernel
-        # would contend with the routed experts on the aux stream.
         self.fused_gemm1_min_tokens: int | None = None
-        if dense_gemm1_mxfp8.can_fuse_gemm1(
-            self.gate_up_proj, self.down_proj, self.act_fn
+        # NOTE(metax): The fused kernel imports CUDA SM100-only CuTe DSL.
+        if current_platform.is_cuda() and current_platform.is_device_capability_family(
+            100
         ):
-            self.fused_gemm1_min_tokens = max(
-                dense_gemm1_mxfp8.MIN_TOKENS,
-                envs.VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD,
-            )
+            from vllm_metax.models.minimax_m3.metax.ops import dense_gemm1_mxfp8
+
+            # At or below the shared-experts stream threshold the persistent kernel
+            # would contend with the routed experts on the aux stream.
+            if dense_gemm1_mxfp8.can_fuse_gemm1(
+                self.gate_up_proj, self.down_proj, self.act_fn
+            ):
+                self.fused_gemm1_min_tokens = max(
+                    dense_gemm1_mxfp8.MIN_TOKENS,
+                    envs.VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD,
+                )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.use_sequence_parallel:
@@ -1129,19 +1136,73 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
         )
         return FullAttentionManager.layer_config(spec)
 
-    def _allocate_query_fp8(self, qkv: torch.Tensor) -> torch.Tensor | None:
-        # NOTE(metax): Triton consumes the model-dtype query; the NVIDIA MSA
-        # FP8-query/CuTeDSL path is deliberately not constructed on MACA.
-        return None
+    def _qkv_proj_fused_epilogue(
+        self,
+        hidden_states: torch.Tensor | QuantizedActivation,
+        positions: torch.Tensor,
+        q: torch.Tensor,
+        index_q: torch.Tensor,
+        slot_mapping: torch.Tensor,
+        index_slot_mapping: torch.Tensor,
+    ) -> None:
+        """qkv_proj + QK-norm/RoPE + KV/index-cache insert as one MXFP8 kernel,
+        writing q (bf16 or E4M3, as allocated) and index_q."""
+        from vllm_metax.models.minimax_m3.metax.ops.qkv_index_fused_epilogue import (
+            minimax_m3_qkv_index_fused_epilogue,
+        )
+
+        weight = self.qkv_proj.weight
+        if weight.shape[1] != self.hidden_size:
+            weight = weight.t()  # the CuTe-DSL kernel keeps a [K, N] view
+        qa = as_quantized_activation(hidden_states, kMxfp8Dynamic)
+        if qa is not None:
+            xq, xsf = qa.data, qa.scale
+        else:
+            assert isinstance(hidden_states, torch.Tensor)
+            xq, xsf = mxfp8_e4m3_quantize(hidden_states, is_sf_swizzled_layout=True)
+        q_is_fp8 = q.dtype == torch.float8_e4m3fn
+        minimax_m3_qkv_index_fused_epilogue(
+            xq,
+            xsf,
+            weight,
+            self.qkv_proj.weight_scale,
+            positions,
+            self.rotary_emb.cos_sin_cache,
+            self.q_norm.weight,
+            self.k_norm.weight,
+            self.index_q_norm.weight,
+            self.index_k_norm.weight,
+            self.q_norm.variance_epsilon,
+            slot_mapping=slot_mapping,
+            index_slot_mapping=index_slot_mapping,
+            kv_cache=self.kv_cache,
+            index_cache=self.indexer.index_cache.kv_cache,
+            q_out=None if q_is_fp8 else q,
+            index_q_out=index_q,
+            q_fp8_out=q if q_is_fp8 else None,
+            q_fp8_scale=self._q_scale_float,
+            k_scale=self._k_scale_float,
+            v_scale=self._v_scale_float,
+        )
+
+    def _allocate_query(
+        self, num_tokens: int, dtype: torch.dtype, device: torch.device
+    ) -> torch.Tensor:
+        # CUTLASS decode reads an E4M3 query, so the insert emits only that.
+        fp8 = current_platform.is_cuda() and getattr(
+            self.impl, "use_cutlass_decode", False
+        )
+        return torch.empty(
+            (num_tokens, self.q_size),
+            dtype=torch.float8_e4m3fn if fp8 else dtype,
+            device=device,
+        )
 
     def forward(
         self,
         positions: torch.Tensor,
-        hidden_states: torch.Tensor,
+        hidden_states: torch.Tensor | QuantizedActivation,
     ) -> torch.Tensor:
-        # Single fused projection emitting [q | k | v | index_q | index_k].
-        qkv, _ = self.qkv_proj(hidden_states)
-
         # Horizontally-fused per-head Gemma QK-norm + partial NeoX RoPE on the
         # main (q/k) and index (index_q/index_k) branches, all read straight out
         # of the single fused ``qkv`` tensor (the "5 results").  Once the paged
@@ -1155,7 +1216,6 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
         cos_sin_cache = self.rotary_emb.cos_sin_cache
         rotary_dim = self.rotary_emb.rotary_dim
         eps = self.q_norm.variance_epsilon
-        num_tokens = qkv.shape[0]
 
         fwd_slot_mapping = get_forward_context().slot_mapping
         if (

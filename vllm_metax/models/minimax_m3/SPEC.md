@@ -55,7 +55,9 @@ when the target accounts for the deferred FFN reduction in its own tap.
   compatible consumer. Its import does not initialize the CuTe indexer.
   The PyTorch fallback accumulates residuals in FP32.
 - Preserve sigmoid routing, correction bias, shared experts, and dense/MoE
-  layer selection.
+  layer selection. Import the SM100 CuTe MXFP8 dense fusion only on CUDA
+  SM100. On MACA the dense path runs gate/up projection, clamped SwiGLU,
+  and down projection with their selected linear kernels.
 - C500 uses BF16 and supported INT8 experts. CUDA-only NVFP4/MSA paths are not
   selected.
 - `expert_dtype: "fp4"` checkpoints select group-32 E2M1/E8M0 routed experts on
@@ -84,11 +86,17 @@ when the target accounts for the deferred FFN reduction in its own tap.
   sentinel handling.
 
 - The fused cache-insert extension preserves in-place writes by default.
+  The model-local wrapper checks the registered schema. Older mcoplib kernels
+  implement the in-place branch and receive the arguments they expose. The
+  optional write-elision path requires the newer kernel.
   `write_qkv=False` requires an FP8 Q destination without a separate `q_out`
   and skips packed QKV stores while still updating the cache.
 
 ## 6. Other execution contracts
 
+- Sparse attention allocates model-dtype queries on the MACA Triton path
+  and projects QKV once before cache insertion. The fused MXFP8 epilogue
+  and FP8 query output remain gated to the CUDA backend.
 - Preserve multimodal encoder graph state, mRoPE and video position paths.
 - Bundled MTP constructs the local sparse/MoE `MiniMaxM3DecoderLayer` and
   preserves the parent model's cache position and selected block units.
@@ -107,13 +115,12 @@ indexer and grouped GEMMs behind their hardware checks and lazy imports.
 
 Propagate `write_qkv` through `metax/attention_ops.py`, the stable Torch schema
 and C++ declaration in `csrc/libtorch_stable/`, and the native cache-insert
-kernel. The wrapper checks the exact loaded argument order. It accepts the
-original 23 arguments, the 25-argument form with KV scales, and the 26-argument
-form with KV scales and `write_qkv`. Older signatures support default packed
-writes only. The original ABI also rejects NVFP4 KV and explicit scales. Retire
-compatibility routes once the selected native providers implement the target
-schema. Test dense and sparse insert, default writes, and FP8-Q-only output
-through the actual provider before claiming coverage.
+kernel. The wrapper reads the registered native schema to select the
+25-argument form with KV scales or the 26-argument form with `write_qkv`.
+The 25-argument ABI supports default packed writes. Retire the compatibility
+branch once the selected native providers implement the target schema. Test
+dense and sparse insert, default writes, and FP8-Q-only output through the
+actual provider before claiming coverage.
 
 Keep the target DSpark implementation in `common/dspark.py` and use
 `metax/dspark.py` for the registered draft. `rename_checkpoint_weights`

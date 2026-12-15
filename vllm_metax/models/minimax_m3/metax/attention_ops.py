@@ -3,10 +3,19 @@
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Model-local MiniMax preprocessing across installed MACA operator ABIs."""
 
+from functools import cache
+
 import torch
 
 # Import upstream registrations before inspecting the actually selected binary.
 from vllm import _custom_ops as _ops  # noqa: F401
+
+
+@torch.compiler.assume_constant_result
+@cache
+def _supports_write_qkv() -> bool:
+    op = torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert.default
+    return op._schema.arguments[-1].name == "write_qkv"
 
 
 def fused_minimax_m3_qknorm_rope_kv_insert(
@@ -77,7 +86,7 @@ def fused_minimax_m3_qknorm_rope_kv_insert(
     in-place q/k/index writes while still producing FP8 q, gathered index_q and
     cache updates for callers that consume only those outputs.
     """
-    torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert(
+    args = (
         qkv,
         q_norm_weight,
         k_norm_weight,
@@ -103,5 +112,12 @@ def fused_minimax_m3_qknorm_rope_kv_insert(
         q_fp8_scale,
         kv_k_scale,
         kv_v_scale,
-        write_qkv,
     )
+    op = torch.ops._C.fused_minimax_m3_qknorm_rope_kv_insert
+    if _supports_write_qkv():
+        op(*args, write_qkv)
+    elif write_qkv:
+        # NOTE(metax): Older mcoplib kernels always write QKV in place.
+        op(*args)
+    else:
+        raise NotImplementedError("The installed MiniMax M3 kernel always writes QKV")
