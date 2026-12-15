@@ -2,7 +2,7 @@
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 import pytest
 import torch
-from safetensors.torch import save_file
+from transformers import Qwen4ExpConfig
 
 from vllm.config import VllmConfig, set_current_vllm_config
 from vllm.distributed import (
@@ -18,7 +18,7 @@ from vllm_metax.models.qwen4_exp.metax.hyperconnection import (
     GatedResidual,
     HyperConnectionConfig,
 )
-from vllm_metax.models.qwen4_exp.metax.model import _vision_quant_config
+from vllm_metax.models.qwen4_exp.metax.model import Qwen4ExpForConditionalGeneration
 
 
 @pytest.fixture
@@ -55,17 +55,66 @@ def test_hyperconnection_alignment_rows_are_zero_and_not_checkpoint_shards(singl
     torch.testing.assert_close(linear.weight, expected, atol=0, rtol=0)
 
 
-@pytest.mark.parametrize("vision_layout", ["dense", "mixed", "absent"])
-def test_resolve_vision_quantization_from_checkpoint(tmp_path, vision_layout):
-    quant_config = CompressedTensorsConfig(
+@pytest.fixture
+def model_quant_config():
+    return CompressedTensorsConfig(
         target_scheme_map={}, ignore=[], quant_format="int-quantized"
     )
-    tensors = {"model.language_model.proj.weight": torch.ones(4, dtype=torch.int8)}
-    if vision_layout != "absent":
-        tensors["model.visual.proj.weight"] = torch.ones(4, dtype=torch.bfloat16)
-    if vision_layout == "mixed":
-        tensors["model.visual.mlp.weight_packed"] = torch.ones(4, dtype=torch.int8)
-    save_file(tensors, tmp_path / "model.safetensors")
 
-    expected = None if vision_layout == "dense" else quant_config
-    assert _vision_quant_config(quant_config, str(tmp_path)) is expected
+
+@pytest.mark.parametrize("field", ["quantization_config", "compression_config"])
+def test_explicit_vision_quantization_uses_vision_layer_rules(field, model_quant_config):
+    ignored_layer = "visual.blocks.0.mlp.linear_fc1"
+    config = Qwen4ExpConfig.from_dict(
+        {
+            "vision_config": {
+                field: {
+                    "quant_method": "compressed-tensors",
+                    "format": "int-quantized",
+                    "ignore": [f"model.{ignored_layer}"],
+                    "config_groups": {
+                        "vision": {
+                            "targets": ["Linear"],
+                            "weights": {
+                                "num_bits": 8,
+                                "strategy": "channel",
+                                "type": "int",
+                            },
+                            "input_activations": {
+                                "num_bits": 8,
+                                "strategy": "token",
+                                "type": "int",
+                                "dynamic": True,
+                            },
+                        }
+                    },
+                }
+            }
+        }
+    )
+    quant_config = Qwen4ExpForConditionalGeneration._get_vision_quant_config(
+        config.vision_config, model_quant_config
+    )
+
+    assert isinstance(quant_config, CompressedTensorsConfig)
+    assert quant_config is not model_quant_config
+    layer = torch.nn.Linear(2, 2)
+    assert quant_config.get_scheme_dict(layer, ignored_layer) is None
+    assert quant_config.get_scheme_dict(layer, "visual.blocks.0.mlp.linear_fc2") is not None
+    assert model_quant_config.ignore == []
+
+
+def test_missing_vision_quantization_uses_model_config(model_quant_config):
+    vision = Qwen4ExpConfig().vision_config
+    assert Qwen4ExpForConditionalGeneration._get_vision_quant_config(
+        vision, model_quant_config
+    ) is model_quant_config
+
+
+def test_explicit_null_vision_quantization_takes_priority(model_quant_config):
+    vision = Qwen4ExpConfig.from_dict(
+        {"vision_config": {"quantization_config": None, "compression_config": {}}}
+    ).vision_config
+    assert Qwen4ExpForConditionalGeneration._get_vision_quant_config(
+        vision, model_quant_config
+    ) is None

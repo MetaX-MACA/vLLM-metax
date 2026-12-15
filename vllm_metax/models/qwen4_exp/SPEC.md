@@ -51,11 +51,12 @@ the separated CuTe-DSL routes when equivalent kernels are available on MACA.
   mappings, including the draft output head and state tensors. The combined
   hyper-connection projection loads down and injection as two logical shards.
   Pass alignment rows as `padding_size` so the loader zero-initializes them.
-- For local INT8 compressed-tensors checkpoints, inspect the vision safetensors
-  headers before building the tower. A tower containing only dense floating
-  weights and biases uses unquantized linears even with a broad text-side
-  `Linear` target. Keep the checkpoint quantization for mixed or unknown
-  vision layouts.
+- The vision tower uses `vision_config.quantization_config`, or
+  `vision_config.compression_config` when the first field is absent. An
+  explicit `null` disables vision quantization. Checkpoints that omit both
+  fields use the model-level configuration. For Flash-Next W8A8 checkpoints
+  exported with BF16 vision weights and a global `Linear` target, set
+  `--hf-overrides '{"vision_config":{"quantization_config":null}}'`.
 - Target `nvidia/ngram_embedding.py::Qwen4ExpNGramEmbedding.load_weights`
   recognizes both packed NVFP4 `.weight` and `.weight_scale` shards. The
   local `metax/ngram_embedding.py` has the NVFP4 prefetch/decoding path but

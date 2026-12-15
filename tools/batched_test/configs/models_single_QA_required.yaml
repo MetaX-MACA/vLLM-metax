@@ -382,6 +382,8 @@
     extra_args:
       --dtype: bfloat16
       --gpu-memory-utilization: 0.9
+      # The checkpoint uses W8A8 for text and BF16 for vision.
+      --hf-overrides: '{"vision_config":{"quantization_config":null}}'
   infer_type:
   - single-image
   benchmark:
