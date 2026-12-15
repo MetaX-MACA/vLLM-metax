@@ -11,6 +11,7 @@ from vllm.config import CUDAGraphMode
 from vllm.distributed import get_pcp_group
 from vllm.forward_context import get_forward_context
 from vllm.platforms import current_platform
+from vllm.triton_utils import tl, triton
 
 from vllm_metax.utils.deep_gemm import (
     int8_mqa_logits,
@@ -26,6 +27,7 @@ from vllm_metax.v1.attention.backends.mla.indexer import (
     DeepseekV32IndexerMetadata,
 )
 from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
+from vllm.v1.attention.ops.pcp import maybe_gather_indexer_k
 from vllm.v1.worker.workspace import current_workspace_manager
 from vllm.model_executor.layers.sparse_attn_indexer import (
     kv_cache_as_quant_view,
@@ -56,6 +58,245 @@ def _gather_workspace_shapes_int8(
         ((total_seq_lens, head_dim), int8_dtype),
         ((total_seq_lens, 4), torch.uint8),
     )
+
+
+@triton.jit
+def _indexer_k_quant_and_cache_int8_kernel(
+    k_ptr,
+    kv_cache_int8_ptr,
+    kv_cache_fp32_ptr,
+    slot_mapping_ptr,
+    head_dim,
+    block_size,
+    page_stride,
+    BLOCK_D: tl.constexpr,
+    EPS: tl.constexpr,
+):
+    token_idx = tl.program_id(0)
+    dim_offsets = tl.arange(0, BLOCK_D)
+    dim_mask = dim_offsets < head_dim
+    values = tl.load(
+        k_ptr + token_idx * head_dim + dim_offsets,
+        mask=dim_mask,
+        other=0.0,
+    ).to(tl.float32)
+
+    absmax = tl.maximum(tl.max(tl.abs(values), axis=0), EPS)
+    scale = absmax / 127.0
+    quantized = tl.clamp(values / scale, -128.0, 127.0).to(tl.int8)
+
+    slot = tl.load(slot_mapping_ptr + token_idx).to(tl.int64)
+    valid = slot >= 0
+    page = slot // block_size
+    page_offset = slot % block_size
+
+    value_offsets = page * page_stride + page_offset * head_dim + dim_offsets
+    tl.store(
+        kv_cache_int8_ptr + value_offsets,
+        quantized,
+        mask=valid & dim_mask,
+    )
+
+    scale_offset = (
+        (page * page_stride + block_size * head_dim) // 4 + page_offset
+    )
+    tl.store(kv_cache_fp32_ptr + scale_offset, scale, mask=valid)
+
+
+def _indexer_k_quant_and_cache_int8(
+    k: torch.Tensor,
+    kv_cache: torch.Tensor,
+    slot_mapping: torch.Tensor,
+    quant_block_size: int,
+    head_dim: int,
+) -> None:
+    """Quantize one INT8 scale group per indexer K row and insert it."""
+    if k.ndim != 2 or k.shape[1] != head_dim:
+        raise ValueError(f"Expected K [tokens, {head_dim}], got {tuple(k.shape)}")
+    if k.dtype not in (torch.bfloat16, torch.float16):
+        raise TypeError(f"INT8 indexer K must be BF16/FP16, got {k.dtype}")
+    if not k.is_contiguous():
+        raise ValueError("INT8 indexer K must be contiguous")
+    if kv_cache.ndim != 3 or kv_cache.dtype != torch.uint8:
+        raise ValueError(
+            "INT8 indexer cache must be a uint8 [pages, block, width] tensor"
+        )
+    if quant_block_size != head_dim:
+        raise ValueError(
+            "INT8 indexer cache requires quant_block_size == head_dim, "
+            f"got {quant_block_size} and {head_dim}"
+        )
+    if kv_cache.shape[-1] != head_dim + 4:
+        raise ValueError(
+            f"INT8 indexer cache width must be {head_dim + 4}, "
+            f"got {kv_cache.shape[-1]}"
+        )
+
+    num_tokens = slot_mapping.shape[0]
+    if num_tokens == 0:
+        return
+
+    block_size = kv_cache.shape[1]
+    page_stride = kv_cache.stride(0)
+    _indexer_k_quant_and_cache_int8_kernel[(num_tokens,)](
+        k,
+        kv_cache.view(torch.int8),
+        kv_cache.view(torch.float32),
+        slot_mapping,
+        head_dim,
+        block_size,
+        page_stride,
+        BLOCK_D=triton.next_power_of_2(head_dim),
+        EPS=1e-4,
+        num_warps=1,
+    )
+
+
+
+@triton.jit
+def _round_indexer_q_int8(x):
+    return tl.where(x >= 0.0, tl.floor(x + 0.5), tl.ceil(x - 0.5))
+
+
+@triton.jit
+def _quantize_indexer_q_int8(x, scale):
+    q = _round_indexer_q_int8(x / scale)
+    return tl.maximum(tl.minimum(q, 127.0), -127.0).to(tl.int8)
+
+
+# V2 indexer Q is [RoPE, NoPE], unlike the V4 [NoPE, RoPE] shared kernel.
+@triton.jit
+def _fused_indexer_q_rope_int8_quant_kernel(
+    positions_ptr,
+    q_ptr,
+    q_stride0,
+    q_stride1,
+    cos_sin_cache_ptr,
+    cos_sin_cache_stride,
+    half_rot_dim: tl.constexpr,
+    q_int8_ptr,
+    q_int8_stride0,
+    q_int8_stride1,
+    head_dim: tl.constexpr,
+    weights_ptr,
+    weights_stride,
+    softmax_scale,
+    head_scale,
+    weights_out_ptr,
+    weights_out_stride,
+    IS_NEOX: tl.constexpr,
+):
+    rot_dim: tl.constexpr = 2 * half_rot_dim
+    nope_dim: tl.constexpr = head_dim - rot_dim
+    tl.static_assert(nope_dim >= 0)
+
+    token_idx = tl.program_id(0)
+    head_idx = tl.program_id(1)
+    position = tl.load(positions_ptr + token_idx)
+
+    half_offsets = tl.arange(0, half_rot_dim)
+    cache_base = cos_sin_cache_ptr + position * cos_sin_cache_stride
+    cos = tl.load(cache_base + half_offsets).to(tl.float32)
+    sin = tl.load(cache_base + half_rot_dim + half_offsets).to(tl.float32)
+
+    q_base = q_ptr + token_idx * q_stride0 + head_idx * q_stride1
+    if IS_NEOX:
+        x_first = tl.load(q_base + half_offsets).to(tl.float32)
+        x_second = tl.load(q_base + half_rot_dim + half_offsets).to(tl.float32)
+    else:
+        x_first = tl.load(q_base + half_offsets * 2).to(tl.float32)
+        x_second = tl.load(q_base + half_offsets * 2 + 1).to(tl.float32)
+
+    rotated_first = (x_first * cos - x_second * sin).to(tl.bfloat16).to(tl.float32)
+    rotated_second = (x_second * cos + x_first * sin).to(tl.bfloat16).to(tl.float32)
+    amax = tl.maximum(
+        tl.max(tl.abs(rotated_first)),
+        tl.max(tl.abs(rotated_second)),
+    )
+
+    nope_offsets = tl.arange(0, nope_dim)
+    nope = tl.load(q_base + rot_dim + nope_offsets).to(tl.float32)
+    amax = tl.maximum(amax, tl.max(tl.abs(nope)))
+    q_scale = tl.where(amax > 0.0, amax / 127.0, 1.0)
+
+    q_int8_base = (
+        q_int8_ptr + token_idx * q_int8_stride0 + head_idx * q_int8_stride1
+    )
+    if IS_NEOX:
+        tl.store(
+            q_int8_base + half_offsets,
+            _quantize_indexer_q_int8(rotated_first, q_scale),
+        )
+        tl.store(
+            q_int8_base + half_rot_dim + half_offsets,
+            _quantize_indexer_q_int8(rotated_second, q_scale),
+        )
+    else:
+        tl.store(
+            q_int8_base + half_offsets * 2,
+            _quantize_indexer_q_int8(rotated_first, q_scale),
+        )
+        tl.store(
+            q_int8_base + half_offsets * 2 + 1,
+            _quantize_indexer_q_int8(rotated_second, q_scale),
+        )
+    tl.store(
+        q_int8_base + rot_dim + nope_offsets,
+        _quantize_indexer_q_int8(nope, q_scale),
+    )
+
+    weight = tl.load(
+        weights_ptr + token_idx * weights_stride + head_idx
+    ).to(tl.float32)
+    tl.store(
+        weights_out_ptr + token_idx * weights_out_stride + head_idx,
+        weight * q_scale * softmax_scale * head_scale,
+    )
+
+
+def fused_indexer_q_rope_int8_quant(
+    positions: torch.Tensor,
+    q: torch.Tensor,
+    cos_sin_cache: torch.Tensor,
+    weights: torch.Tensor,
+    softmax_scale: float,
+    head_scale: float,
+    is_neox_style: bool,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fuse DeepSeek V2 indexer Q RoPE, INT8 quantization, and weight scaling."""
+    if positions.ndim != 1 or q.ndim != 3 or cos_sin_cache.ndim != 2:
+        raise ValueError("fused indexer Q expects 1-D positions and 2-D/3-D tensors")
+    if q.shape[-1] != 128 or cos_sin_cache.shape[-1] != 64:
+        raise ValueError(
+            "fused indexer Q requires head_dim=128 and rope_dim=64, "
+            f"got {q.shape[-1]} and {cos_sin_cache.shape[-1]}"
+        )
+
+    q_int8 = torch.empty_like(q, dtype=torch.int8)
+    weights_out = torch.empty_like(weights, dtype=torch.float32)
+    _fused_indexer_q_rope_int8_quant_kernel[(q.shape[0], q.shape[1])](
+        positions,
+        q,
+        q.stride(0),
+        q.stride(1),
+        cos_sin_cache,
+        cos_sin_cache.stride(0),
+        cos_sin_cache.shape[-1] // 2,
+        q_int8,
+        q_int8.stride(0),
+        q_int8.stride(1),
+        q.shape[-1],
+        weights,
+        weights.stride(0),
+        softmax_scale,
+        head_scale,
+        weights_out,
+        weights_out.stride(0),
+        IS_NEOX=is_neox_style,
+        num_warps=1,
+    )
+    return q_int8, weights_out
+
 
 
 @eager_break_during_capture
@@ -160,8 +401,8 @@ def sparse_attn_indexer_int8(
     has_prefill = attn_metadata_narrowed.num_prefills > 0
     num_decode_tokens = attn_metadata_narrowed.num_decode_tokens
 
-    # q_scale is required iff the FP4 cache path is enabled; the FP8 path
-    # folds the Q scale into `weights` inside fused_indexer_q_rope_quant.
+    # q_scale is required iff the FP4 cache path is enabled; the FP8 and INT8
+    # paths fold the Q scale into `weights`.
     if use_fp4_cache:
         assert q_scale is not None, "use_fp4_cache=True requires q_scale"
     else:
@@ -180,8 +421,19 @@ def sparse_attn_indexer_int8(
 
     if not skip_k_cache_insert:
         assert k is not None, "must set skip_k_cache_insert=True for k is None"
-        raise NotImplementedError(
-            "Unfused INT8 indexer cache insertion is not supported"
+        k, slot_mapping_for_cache = maybe_gather_indexer_k(
+            k,
+            slot_mapping,
+            num_decode_tokens,
+            use_pcp,
+        )
+        assert scale_fmt == "int8"
+        _indexer_k_quant_and_cache_int8(
+            k,
+            kv_cache,
+            slot_mapping_for_cache,
+            quant_block_size,
+            head_dim,
         )
 
     # The indexer and main MLA may classify the same short extend differently

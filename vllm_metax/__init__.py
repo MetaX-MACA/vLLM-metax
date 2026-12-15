@@ -29,6 +29,9 @@ def _patch():
 
 def _out_of_tree():
     import vllm_metax.registry  # noqa: F401
+    from vllm_metax.models import _register_hy_v4_configs
+
+    _register_hy_v4_configs()
 
 
 def register_out_of_tree():

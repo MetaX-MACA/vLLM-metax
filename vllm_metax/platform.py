@@ -183,10 +183,13 @@ class MacaPlatformBase(Platform):
         "compressed_tensors",  # This is `_` version of `-`
         "moe_wna16",
         "gguf",
+        "mxfp8",
+        "modelopt_mxfp8",
     ]
     if mx_envs.VLLM_METAX_SUPPORTS_FP8:
         supported_quantization.append("fp8")
         supported_quantization.append("deepseek_v4_fp8")
+        supported_quantization.append("mxfp4")
 
     @classmethod
     def set_device(cls, device: torch.device) -> None:
@@ -352,6 +355,7 @@ class MacaPlatformBase(Platform):
                 "vllm::mx_sparse_attn_indexer_int8"
             )
             compilation_config._attention_ops.append("vllm::mx_deepseek_v4_attention")
+            compilation_config._attention_ops.append("vllm::mx_sparse_attn_indexer_kpool")
 
         # -------------------------------------------------------
         # Disable cascade attention for Maca platform currently
@@ -398,20 +402,6 @@ class MacaPlatformBase(Platform):
             "gemma4",
         ):
             model_config.model_arch_config.is_mm_prefix_lm = False
-
-        # -------------------------------------------------------
-        # Note: Support joyai_llm_flash MTP
-        if model_config is not None and vllm_config.speculative_config is not None:
-            hf_config = model_config.hf_config
-            # logic copied from `SepculativeConfig.hf_config_override`
-            if hf_config.model_type in ("joyai_llm_flash",):
-                # Preserve JoyAI's dense-MTP identity across the model-type rewrite.
-                hf_config.joyai_dense_mtp = True
-                hf_config.model_type = "deepseek_mtp"
-                n_predict = getattr(hf_config, "num_nextn_predict_layers", None)
-                hf_config.update(
-                    {"n_predict": n_predict, "architectures": ["DeepSeekMTPModel"]}
-                )
 
         # -------------------------------------------------------
         # NOTE(metax): Disable JIT warmup for Maca platform, as it may cause issues with some models
@@ -1093,6 +1083,12 @@ mx_envs.maybe_override_vllm_env(
     "VLLM_DISABLE_SHARED_EXPERTS_STREAM",
     True,
     "Disabling MoE shared_experts cuda stream on Maca",
+)
+
+mx_envs.maybe_override_vllm_env(
+    "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS",
+    False,
+    "disable CUDA graph memory estimate in the KV cache budget on Maca platform",
 )
 
 # --------------------------------------------------

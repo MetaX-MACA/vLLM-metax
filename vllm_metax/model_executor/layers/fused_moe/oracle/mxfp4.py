@@ -1,20 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+from typing import Union
 
 import torch
 
 import vllm.model_executor.layers.fused_moe.modular_kernel as mk
 from vllm.logger import init_logger
 from vllm.model_executor.utils import replace_parameter
+
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
+
+from vllm.utils.import_utils import has_triton_kernels
 
 from vllm.model_executor.layers.fused_moe.oracle.mxfp4 import (
     Mxfp4MoeBackend,
+    mxfp4_round_up_hidden_size_and_intermediate_size as vllm_mxfp4_round_up_hidden_size_and_intermediate_size,
 )
 
 logger = init_logger(__name__)
 
+if has_triton_kernels():
+    try:
+        from triton_kernels.matmul_ogs import PrecisionConfig
+    except (ImportError, AttributeError) as e:
+        logger.error(
+            "Failed to import Triton kernels. Please make sure your triton "
+            "version is compatible. Error: %s",
+            e,
+        )
 
 def backend_to_kernel_cls(
     backend: Mxfp4MoeBackend,
@@ -28,7 +42,6 @@ def backend_to_kernel_cls(
 
     else:
         raise ValueError(f"Not supported MXFP4 MoE backend: {backend.value}")
-
 
 def convert_weight_to_mxfp4_moe_kernel_format(
     mxfp4_backend: Mxfp4MoeBackend,
@@ -44,8 +57,8 @@ def convert_weight_to_mxfp4_moe_kernel_format(
 ) -> tuple[
     torch.Tensor,
     torch.Tensor,
-    torch.Tensor,
-    torch.Tensor,
+    Union[torch.Tensor, "PrecisionConfig"],
+    Union[torch.Tensor, "PrecisionConfig"],
     torch.Tensor | None,
     torch.Tensor | None,
 ]:
@@ -80,4 +93,18 @@ def convert_weight_to_mxfp4_moe_kernel_format(
         raise ValueError(
             f"Unsupported mxfp4_backend for Mxfp4MoEMethod: {mxfp4_backend}. "
             f"Expected TRTLLM, Triton, AITER, XPU, or emulation backend."
+        )
+
+def mxfp4_round_up_hidden_size_and_intermediate_size(
+    backend: Mxfp4MoeBackend,
+    hidden_size: int,
+    intermediate_size: int,
+    activation: MoEActivation | None = None,
+) -> tuple[int, int]:
+    """Round up hidden_size and intermediate_size based on backend requirements."""
+    if backend == Mxfp4MoeBackend.TRITON:
+        return hidden_size, intermediate_size
+    else:
+        return vllm_mxfp4_round_up_hidden_size_and_intermediate_size(
+            backend, hidden_size, intermediate_size, activation
         )
