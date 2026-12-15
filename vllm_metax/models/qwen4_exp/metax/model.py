@@ -5,6 +5,7 @@
 
 from collections.abc import Iterable
 from itertools import islice
+from pathlib import Path
 
 import torch
 from torch import nn
@@ -27,6 +28,9 @@ from vllm.model_executor.layers.mamba.mamba_utils import (
     MambaStateShapeCalculator,
 )
 from vllm.model_executor.layers.quantization import QuantizationConfig
+from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (
+    CompressedTensorsConfig,
+)
 from vllm.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
@@ -79,6 +83,7 @@ from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.inputs import MultiModalFeatureSpec
 from vllm.sequence import IntermediateTensors
 from vllm.tokenizers.registry import cached_tokenizer_from_config
+from vllm.transformers_utils.config import get_safetensors_params_metadata
 from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
 from vllm.v1.kv_cache_interface import MambaSpec
 
@@ -956,6 +961,34 @@ class Qwen4ExpForCausalLM(
         return loader.load_weights(weights, mapper=mapper)
 
 
+def _vision_quant_config(
+    quant_config: QuantizationConfig | None, model: str
+) -> QuantizationConfig | None:
+    if (
+        not isinstance(quant_config, CompressedTensorsConfig)
+        or quant_config.quant_format != "int-quantized"
+        or quant_config.transform_config is not None
+        or not Path(model).is_dir()
+    ):
+        return quant_config
+
+    # Some W8A8 checkpoints apply a broad Linear target but store the
+    # entire vision tower as dense BF16 weights without quantization scales.
+    tensors = get_safetensors_params_metadata(model)
+    vision = {
+        name: tensor
+        for name, tensor in tensors.items()
+        if name.startswith(("model.visual.", "visual."))
+    }
+    if any(name.endswith(".weight") for name in vision) and all(
+        name.endswith((".weight", ".bias"))
+        and tensor.get("dtype") in {"BF16", "F16", "F32"}
+        for name, tensor in vision.items()
+    ):
+        return None
+    return quant_config
+
+
 class Qwen4ExpProcessingInfo(Qwen3VLProcessingInfo):
     def get_hf_config(self) -> Qwen4ExpConfig:
         return self.ctx.get_hf_config(Qwen4ExpConfig)
@@ -995,7 +1028,6 @@ class Qwen4ExpForConditionalGeneration(
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "model") -> None:
         nn.Module.__init__(self)
         config: Qwen4ExpConfig = vllm_config.model_config.hf_config
-        quant_config = vllm_config.quant_config
         multimodal_config = vllm_config.model_config.multimodal_config
         if multimodal_config is None:
             raise ValueError(
@@ -1023,7 +1055,9 @@ class Qwen4ExpForConditionalGeneration(
                 self.visual = Qwen3_VisionTransformer(
                     config.vision_config,
                     norm_eps=config.text_config.rms_norm_eps,
-                    quant_config=quant_config,
+                    quant_config=_vision_quant_config(
+                        vllm_config.quant_config, self.model_config.model
+                    ),
                     input_norm=build_mm_input_norm(self.model_config),
                     prefix=maybe_prefix(prefix, "visual"),
                 )
