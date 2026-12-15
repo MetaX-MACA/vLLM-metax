@@ -158,9 +158,12 @@ reporting and invalidate stale evidence for changed units and affected consumers
 ## Final batched inference
 
 Run `tools/batched_test` inference correctness using the selected model/config/case YAML,
-exact GPUs, chip-supported quantization and full current sources. Hash model and case
-configs, templates, test inputs and wrapper scripts as check inputs. Save result JSON,
-CSV, adjacent fingerprint manifest, service/client logs and actual server/worker origins.
+exact GPUs, chip-supported quantization and full current sources. For single-node
+QA acceptance, use the [required QA matrix](../../../../tools/batched_test/configs/models_single_QA_required.yaml)
+and the [batched test guide](../../../../tools/batched_test/README.md#single-node-vllm-upgrade-acceptance).
+Hash model and case configs, templates, test inputs and wrapper scripts as check inputs.
+Save result JSON, CSV, adjacent fingerprint manifest, service/client logs and actual
+server/worker origins.
 Use `--infer`; `--perf` is additional only when requested. Do not accept a dry run,
 benchmark-only run, startup-only check or success exit code as correctness evidence.
 

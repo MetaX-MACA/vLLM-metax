@@ -2,6 +2,7 @@
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """CPU-only contract tests for the batched test runtime and task implementations."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 import csv
 import json
@@ -163,6 +164,29 @@ def test_scheduler_closing_stops_running_and_queued(runtime, tmp_path):
     runs.close()
     assert not manager.occupied
     assert not ports.occupied_ports
+
+
+def test_readiness_accepts_server_after_optional_import_warning(tmp_path, monkeypatch):
+    log = tmp_path / "serve.log"
+    log.write_text(
+        "Optional module could not be imported\n"
+        "Traceback (most recent call last):\n"
+        "ImportError: optional dependency unavailable\n"
+    )
+    plan = deployment.DeploymentPlan(8000, (deployment.RankSpec(0, (), (), str(log)),))
+    context = SimpleNamespace(
+        model=model(),
+        check=lambda: None,
+        request_timeout=lambda: 5,
+        cancel=threading.Event(),
+    )
+
+    monkeypatch.setattr(
+        deployment.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: nullcontext(SimpleNamespace(status=200)),
+    )
+    deployment.wait_ready(context, plan, SimpleNamespace(poll=lambda: None))
 
 
 @pytest.mark.parametrize('passed, expected', [(False, Status.FAILED), (True, Status.PASSED)])

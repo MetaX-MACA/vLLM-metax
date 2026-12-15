@@ -550,8 +550,9 @@ class Scheduler:
         if not results:
             return
 
-        passed = [r for r in results if r.get("Stage") == "NORMAL_END"]
-        failed = [r for r in results if r.get("Stage") not in ("NORMAL_END",)]
+        passing_stages = {"NORMAL_END", "DUMMY_SMOKE_PASSED"}
+        passed = [row for row in results if row.get("Stage") in passing_stages]
+        failed = [row for row in results if row.get("Stage") not in passing_stages]
 
         print(f"\n{'=' * 60}")
         print(

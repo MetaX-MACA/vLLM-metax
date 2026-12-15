@@ -107,8 +107,9 @@ def capture(model, spec, runtime=None):
     inputs = {}
     reusable = model_path.is_dir()
     if reusable:
+        dummy = model.serve.load_format == "dummy"
         # Full content hashes also detect in-place rewrites with preserved mtimes.
-        # Capture is explicit planning work, never a dataclass/property side effect.
+        # Dummy initialization uses checkpoint metadata without reading the weights.
         for path in sorted(model_path.rglob("*")):
             if path.is_file() and path.suffix in {
                 ".safetensors",
@@ -118,7 +119,8 @@ def capture(model, spec, runtime=None):
                 ".ckpt",
                 ".gguf",
             }:
-                checkpoint[str(path)] = file_hash(path)
+                if not dummy:
+                    checkpoint[str(path)] = file_hash(path)
             elif path.is_file() and path.suffix in {
                 ".json",
                 ".jinja",
@@ -128,7 +130,6 @@ def capture(model, spec, runtime=None):
                 ".py",
             }:
                 inputs[str(path)] = file_hash(path)
-        dummy = model.serve.load_format == "dummy"
         reusable = bool(checkpoint) or dummy
 
     def inspect(value):

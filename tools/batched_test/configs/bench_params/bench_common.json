@@ -1,0 +1,216 @@
+[
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 256,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 256,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 256,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 512,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 512,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 512,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 1,
+        "num_prompts": 1,
+        "random_input_len": 1024,
+        "random_output_len": 1024
+    },
+
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 256,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 256,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 256,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 512,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 512,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 512,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 8,
+        "num_prompts": 8,
+        "random_input_len": 1024,
+        "random_output_len": 1024
+    },
+
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 256,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 256,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 256,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 512,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 512,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 512,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 16,
+        "num_prompts": 16,
+        "random_input_len": 1024,
+        "random_output_len": 1024
+    },
+
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 256,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 256,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 256,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 512,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 512,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 512,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 32,
+        "num_prompts": 32,
+        "random_input_len": 1024,
+        "random_output_len": 1024
+    },
+
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 256,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 256,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 256,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 512,
+        "random_output_len": 128
+    },
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 512,
+        "random_output_len": 512
+    },
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 512,
+        "random_output_len": 1024
+    },
+    {
+        "max_concurrency": 64,
+        "num_prompts": 64,
+        "random_input_len": 1024,
+        "random_output_len": 1024
+    }
+]

@@ -28,6 +28,30 @@ python launch.py --infer --resume-csv /path/to/inference_results.csv
 From the repository root, use `python -m tools.batched_test.launch`.
 From any other directory, use the absolute path to `launch.py`.
 
+## Single-node vLLM upgrade acceptance
+
+Use [the single-node QA model list](configs/models_single_QA_required.yaml) for
+the 8-GPU upgrade acceptance run. Check each local model directory and the
+weight files named by its checkpoint index before launching.
+
+Preview the full matrix and run the real-weight text, image, and embedding cases
+from the repository root. The upgrade image suite uses the bundled local images.
+
+```bash
+python -m tools.batched_test.launch --dry-run \
+  --model-config tools/batched_test/configs/models_single_QA_required.yaml
+python -m tools.batched_test.launch --infer --model-timeout 6000 \
+  --model-config tools/batched_test/configs/models_single_QA_required.yaml \
+  --image-case tools/batched_test/configs/inference/upgrade_qa_image_case.yaml \
+  --work-dir /workspace/model_test/upgrade-qa-accuracy
+```
+
+For the preceding dummy smoke run, copy the model YAML and add
+`--load-format dummy` to each model's `serve_config.extra_args`. Pass that copy
+to `--model-config` and use a separate `--work-dir`. Optional short text and
+image cases can bound the smoke request length. The default embedding cases
+are shared by both runs.
+
 ## Arguments
 
 | Argument | Description |
@@ -78,7 +102,8 @@ Use `python launch.py -h` for all options.
 ```
 
 - `infer_type`: supports `text-only`, `single-image`, and `embedding`. All listed types are tested; the model must support them.
-- For embedding models, set `serve_config.task: embed` and provide `--embedding-case`.
+- For embedding models, set `serve_config.task: embed`. Use `--embedding-case`
+  to override the default similarity cases.
 - `extra_args`: accepts a mapping, argument list, or command-line string.
 - `sweep_num_runs`: number of benchmark repetitions per parameter combination.
 - Inference passes only when all cases pass; lower accuracy is recorded as `ACCURACY_FAILED`.
@@ -148,8 +173,9 @@ settings or cases are rerun. Old CSVs/manifests without validation identity are 
 
 Result reuse requires a schema-2 manifest matching source, selected environment,
 checkpoint content, model configuration and case/input identities. Remote mutable model
-IDs or media without verified local identity are not reused. Local weight files are
-streamed for full hashes during planning, which can take time for large checkpoints.
+IDs or media without verified local identity are not reused. Accuracy planning
+streams local weights for full hashes, which can take time for large checkpoints.
+Dummy planning hashes the model metadata and case inputs without streaming weights.
 Task constructors/properties do not perform source or checkpoint I/O. In upgrade runs,
 the runner passes METAX_UPGRADE_VALIDATION_IDENTITY_FILE; the validating child propagates
 its source/environment identity into the result manifest. A successful old result for

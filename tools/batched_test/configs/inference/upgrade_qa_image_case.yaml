@@ -1,0 +1,19 @@
+# Local image cases for single-node upgrade QA.
+- picture_url: assets/images/leaning_tower.png
+  keywords:
+    - "tower"
+    - "building"
+    - "Pisa"
+
+- picture_url: assets/images/Tom_and_Jerry.png
+  keywords:
+    - "cat"
+    - "mouse"
+    - "cartoon"
+
+- picture_url: "assets/images/cavalier_king_charles_spaniel.png"
+  keywords:
+    - "dog"
+    - "Charles"
+    - "Cavalier King"
+    - "animal"

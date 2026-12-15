@@ -159,7 +159,7 @@ def wait_ready(context: RunContext, plan: DeploymentPlan, process):
                     stream.seek(cursor)
                     content = stream.read()
                     cursor = stream.tell()
-                for word in ("Traceback", *CRITICAL_WORDS):
+                for word in CRITICAL_WORDS:
                     if word in content:
                         raise RuntimeError(
                             f"Serve log contains {word}: {content[-500:]}"

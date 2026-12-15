@@ -4,6 +4,7 @@
 
 from dataclasses import replace
 import os
+from pathlib import Path
 
 from tools.batched_test import identity
 from tools.batched_test.model_worker import InferenceTask
@@ -65,3 +66,28 @@ def test_unbound_and_mutable_remote_results_are_not_reused(tmp_path):
     assert not value.reusable
     remote = replace(model, model_path="organization/model")
     assert not identity.capture(remote, spec, {"source": "s", "environment": "e"}).reusable
+
+
+def test_dummy_identity_hashes_metadata_without_reading_weights(tmp_path, monkeypatch):
+    model, spec, _ = fixture(tmp_path)
+    model = replace(
+        model,
+        serve=replace(
+            model.serve, extra_args=(*model.serve.extra_args, "--load-format", "dummy")
+        ),
+    )
+    spec = replace(spec, validation_mode="dummy_smoke")
+    runtime = {"source": "s", "environment": "e"}
+    original_file_hash = identity.file_hash
+
+    def file_hash(path):
+        assert Path(path).name != "weights.bin"
+        return original_file_hash(path)
+
+    monkeypatch.setattr(identity, "file_hash", file_hash)
+    original = identity.capture(model, spec, runtime)
+    (tmp_path / "model/config.json").write_text('{"architectures": ["Changed"]}')
+    updated = identity.capture(model, spec, runtime)
+
+    assert original.checkpoint == updated.checkpoint == identity.digest({})
+    assert original.inputs != updated.inputs

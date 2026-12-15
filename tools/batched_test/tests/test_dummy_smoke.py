@@ -9,6 +9,7 @@ import pytest
 
 from tools.batched_test import suites
 from tools.batched_test.api_client import ChatCompletionClient
+from tools.batched_test.launch import Scheduler
 from tools.batched_test.model_worker import InferenceTask
 from tools.batched_test.reporting import inference_row
 from tools.batched_test.results import Phase, Status, TaskOutcome, TaskResult
@@ -117,3 +118,16 @@ def test_smoke_exercises_concurrent_requests_and_decode_without_keyword_scoring(
     assert row["Correct Ratio"] == "N/A"
     assert row["Validation Mode"] == "dummy_smoke"
     assert row["Stage"] == ("DUMMY_SMOKE_PASSED" if passed else "DUMMY_SMOKE_FAILED")
+
+
+def test_inference_summary_counts_dummy_smoke_pass(capsys):
+    Scheduler._print_inference_summary(
+        [
+            {"Model": "dummy", "Stage": "DUMMY_SMOKE_PASSED"},
+            {"Model": "accuracy", "Stage": "NORMAL_END"},
+            {"Model": "failed", "Stage": "DUMMY_SMOKE_FAILED"},
+        ]
+    )
+    summary = capsys.readouterr().out
+    assert "3 total | 2 PASS | 1 FAIL" in summary
+    assert "[PASSED] (2): dummy, accuracy" in summary
