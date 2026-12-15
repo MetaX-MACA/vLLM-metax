@@ -15,6 +15,10 @@ You could get the docker image at [MetaX develop community](https://developer.me
 
     ***Please always use mcoplib for production usage.***
 
+## Development snapshot
+
+To build the v0.30.0 development snapshot, follow the [source installation guide](./installation/maca.md) and check the [development notes](/release/0.30.0/en.md) for dependency pins and known limits. Stable v0.30.0 artifacts and instructions are listed in the [stable release branch](https://github.com/MetaX-MACA/vLLM-metax/tree/releases/v0.30.0).
+
 ## Releases
 
 *Below is version mapping to released plugin and mcoplib with maca*:

@@ -25,6 +25,7 @@ vLLM MetaX Plugin
 
 *Latest News* 🔥
 
+- The **v0.30.0** development snapshot is ready for a test drive 🛠️. [Development notes](docs/release/0.30.0/en.md).
 - [2026/10] Released vllm-metax **v0.28.0** 🚀 — aligned with vLLM *v0.28.0*, the holiday enjoyment has come to an end😭.
 - [2026/9] Released vllm-metax **v0.27.0** 🚀 — aligned with vLLM *v0.27.0*, happy National Day🎉!
 - [2026/9] Released vllm-metax **v0.26.0** 🚀 — aligned with vLLM *v0.26.0*, working hard to make it more💪.
@@ -74,7 +75,7 @@ vLLM MetaX currently supports deployment only with Docker images released by the
 
 > The Dockerfile for other OS environments is still under testing.
 
-If you want to develop, debug, or test the latest features in vllm-metax, you may need to build it from source. Please follow this [*source build tutorial*](https://vllm-metax.readthedocs.io/en/v0.13.0/getting_started/installation/maca.html).
+If you want to develop, debug, or test the latest features in vllm-metax, you may need to build it from source. Please follow this [*source build tutorial*](docs/getting_started/installation/maca.md).
 
 ## Branch
 
