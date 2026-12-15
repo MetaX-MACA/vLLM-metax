@@ -2,7 +2,7 @@
 
 You could refer to [vllm's docs](https://docs.vllm.ai/en/stable/models/supported_models.html) for more details.
 
-Here the plugin would list all the **tested** model on Maca.
+This page lists tested models on MACA. See the [v0.30.0 release notes](/release/0.30.0/en.md#3-model-and-quantization-changes) for model changes and configuration limits in this release.
 
 ## Feature Status Legend
 

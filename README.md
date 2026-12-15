@@ -25,6 +25,8 @@ vLLM MetaX Plugin
 
 *Latest News* 🔥
 
+- [2026/11] Released vllm-metax **v0.30.0** 🚀 — aligned with vLLM *v0.30.0*, the GPUs are still waiting for their holiday break🎄.
+- [2026/11] Released vllm-metax **v0.29.0** 😎 — aligned with vLLM *v0.29.0*, updated!
 - [2026/10] Released vllm-metax **v0.28.0** 🚀 — aligned with vLLM *v0.28.0*, the holiday enjoyment has come to an end😭.
 - [2026/9] Released vllm-metax **v0.27.0** 🚀 — aligned with vLLM *v0.27.0*, happy National Day🎉!
 - [2026/9] Released vllm-metax **v0.26.0** 🚀 — aligned with vLLM *v0.26.0*, working hard to make it more💪.
@@ -91,8 +93,10 @@ Below are the maintained branches:
 | Branch | Status | Note |
 | --- | --- | --- |
 | master | N/A | Tracks vLLM main; functionality is not guaranteed |
-| releases/v0.28.0 | Released | Corresponds to vLLM release v0.26.0 |
-| releases/v0.27.0 | Released | Corresponds to vLLM release v0.26.0 |
+| releases/v0.30.0 | Released | Corresponds to vLLM release v0.30.0 |
+| releases/v0.29.0 | Released | Corresponds to vLLM release v0.29.0 |
+| releases/v0.28.0 | Released | Corresponds to vLLM release v0.28.0 |
+| releases/v0.27.0 | Released | Corresponds to vLLM release v0.27.0 |
 | releases/v0.26.0 | Released | Corresponds to vLLM release v0.26.0 |
 | releases/v0.25.0 | Released | Corresponds to vLLM release v0.25.0 |
 | releases/v0.24.0 | Released | Corresponds to vLLM release v0.24.0 |
