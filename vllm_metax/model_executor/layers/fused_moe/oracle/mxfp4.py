@@ -30,6 +30,7 @@ if has_triton_kernels():
             e,
         )
 
+
 def backend_to_kernel_cls(
     backend: Mxfp4MoeBackend,
 ) -> list[type[mk.FusedMoEExperts]]:
@@ -42,6 +43,7 @@ def backend_to_kernel_cls(
 
     else:
         raise ValueError(f"Not supported MXFP4 MoE backend: {backend.value}")
+
 
 def convert_weight_to_mxfp4_moe_kernel_format(
     mxfp4_backend: Mxfp4MoeBackend,
@@ -94,6 +96,7 @@ def convert_weight_to_mxfp4_moe_kernel_format(
             f"Unsupported mxfp4_backend for Mxfp4MoEMethod: {mxfp4_backend}. "
             f"Expected TRTLLM, Triton, AITER, XPU, or emulation backend."
         )
+
 
 def mxfp4_round_up_hidden_size_and_intermediate_size(
     backend: Mxfp4MoeBackend,

@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """MiniMax-M3 packed NVFP4 experts using vLLM 0.30's emulation kernels.
 
 Post-load integration (before graph capture)::
 
     quant = build_minimax_m3_nvfp4_quant_config(
-        layer, swiglu_alpha=config.swiglu_alpha,
+        layer,
+        swiglu_alpha=config.swiglu_alpha,
         swiglu_limit=config.swiglu_limit,
     )
     kernel = make_nvfp4_moe_kernel(
-        moe_quant_config=quant, moe_config=layer.moe_config,
-        experts_cls=MiniMaxM3Nvfp4Experts, backend=NvFp4MoeBackend.EMULATION,
+        moe_quant_config=quant,
+        moe_config=layer.moe_config,
+        experts_cls=MiniMaxM3Nvfp4Experts,
+        backend=NvFp4MoeBackend.EMULATION,
     )
 
 ``make_nvfp4_moe_kernel`` and ``NvFp4MoeBackend`` are upstream oracle.nvfp4
@@ -69,9 +73,7 @@ _EMULATION_CONFIG = {
 }
 
 
-def _check_packed_weight(
-    packed: torch.Tensor, scale: torch.Tensor, name: str
-) -> None:
+def _check_packed_weight(packed: torch.Tensor, scale: torch.Tensor, name: str) -> None:
     if packed.ndim != 3 or packed.dtype != torch.uint8:
         raise ValueError(f"{name} must be raw uint8 [E, N, K/2] NVFP4 weights")
     if scale.dtype != torch.float8_e4m3fn or scale.ndim != 3:

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """INT8 DeepEP-LL helpers that visit only GPU-reported valid expert rows.
 
 Padding is intentionally undefined. Consumers MUST be masked GEMM/DeepEP
@@ -251,7 +252,7 @@ def _compact(
         tl.store(OUT + (expert * T + row) * WIDTH + cols, value, cols < WIDTH)
 
 
-_compact_scratch = {}
+_compact_scratch: dict[tuple[tuple[int, int, int], torch.device], torch.Tensor] = {}
 
 
 def compact_carrier(carrier, counts, k):

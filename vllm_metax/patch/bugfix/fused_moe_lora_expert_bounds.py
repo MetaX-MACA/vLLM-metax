@@ -1,5 +1,5 @@
-
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # -----------------------------------------------------------------------------
 # MetaX Modification:
 # Bounds check for expert_id in fused MoE-LoRA small-batch kernel.
@@ -96,9 +96,7 @@ def _fused_moe_lora_small_batch_kernel(
 
         valid = (lora_id >= 0) & (lora_id < max_loras)
 
-        enabled = tl.load(
-            adapter_enabled_ptr + tl.where(valid, lora_id, 0)
-        )
+        enabled = tl.load(adapter_enabled_ptr + tl.where(valid, lora_id, 0))
         valid = valid & (enabled != 0)
 
         expert_id = tl.load(expert_ids_ptr + pair_idx)
@@ -116,16 +114,8 @@ def _fused_moe_lora_small_batch_kernel(
                 tl.pointer_type(out_ptr.dtype.element_ty)
             )
 
-            A_base = (
-                cur_A_ptr
-                + lora_id * stride_A_lora
-                + expert_id * stride_A_expert
-            )
-            B_base = (
-                cur_B_ptr
-                + lora_id * stride_B_lora
-                + expert_id * stride_B_expert
-            )
+            A_base = cur_A_ptr + lora_id * stride_A_lora + expert_id * stride_A_expert
+            B_base = cur_B_ptr + lora_id * stride_B_lora + expert_id * stride_B_expert
 
             x_row = pair_idx // token_mapping_factor
             x_row_ptr = x_ptr + x_row * stride_xm
@@ -137,9 +127,7 @@ def _fused_moe_lora_small_batch_kernel(
                 for kb in range(0, K, BLOCK_K):
                     cur_k = kb + offs_k
 
-                    x_tile = tl.load(
-                        x_row_ptr + cur_k * stride_xk
-                    ).to(tl.float32)
+                    x_tile = tl.load(x_row_ptr + cur_k * stride_xk).to(tl.float32)
 
                     a_tile = tl.load(
                         A_base
@@ -149,9 +137,7 @@ def _fused_moe_lora_small_batch_kernel(
                         other=0.0,
                     ).to(tl.float32)
 
-                    rank_vec += tl.sum(
-                        a_tile * x_tile[None, :], axis=1
-                    )
+                    rank_vec += tl.sum(a_tile * x_tile[None, :], axis=1)
             else:
                 for kb in range(0, K, BLOCK_K):
                     cur_k = kb + offs_k
@@ -171,23 +157,15 @@ def _fused_moe_lora_small_batch_kernel(
                         other=0.0,
                     ).to(tl.float32)
 
-                    rank_vec += tl.sum(
-                        a_tile * x_tile[None, :], axis=1
-                    )
+                    rank_vec += tl.sum(a_tile * x_tile[None, :], axis=1)
 
             # ---- EXPAND ----
             n_tile_start = n_chunk_idx * n_tiles_per_program
 
-            out_row_ptr = (
-                out_ptr
-                + slice_id * slice_n_offset
-                + pair_idx * stride_om
-            )
+            out_row_ptr = out_ptr + slice_id * slice_n_offset + pair_idx * stride_om
 
             if MUL_ROUTED_WEIGHT:
-                moe_w = tl.load(
-                    topk_weights_ptr + pair_idx
-                ).to(tl.float32)
+                moe_w = tl.load(topk_weights_ptr + pair_idx).to(tl.float32)
 
             for nt in range(n_tiles_per_program):
                 n_lo = (n_tile_start + nt) * BLOCK_N
@@ -204,9 +182,7 @@ def _fused_moe_lora_small_batch_kernel(
                         other=0.0,
                     ).to(tl.float32)
 
-                    out_tile = tl.sum(
-                        b_tile * rank_vec[None, :], axis=1
-                    )
+                    out_tile = tl.sum(b_tile * rank_vec[None, :], axis=1)
 
                     if MUL_ROUTED_WEIGHT:
                         out_tile = out_tile * moe_w
@@ -222,9 +198,7 @@ def _fused_moe_lora_small_batch_kernel(
 
                         tl.store(
                             out_ptrs,
-                            (prev + out_tile).to(
-                                out_ptr.dtype.element_ty
-                            ),
+                            (prev + out_tile).to(out_ptr.dtype.element_ty),
                             mask=n_mask,
                         )
                     else:
@@ -270,9 +244,7 @@ def _run_fused_moe_lora_small_batch(
     K = A0.shape[3]
     N_per_slice = B0.shape[2]
 
-    assert rank <= 64, (
-        f"fused_moe_lora_small_batch supports rank<=64; got rank={rank}"
-    )
+    assert rank <= 64, f"fused_moe_lora_small_batch supports rank<=64; got rank={rank}"
 
     BLOCK_R = max(triton.next_power_of_2(rank), 16)
 
@@ -282,21 +254,14 @@ def _run_fused_moe_lora_small_batch(
     if M_grid == 0 or num_slices == 0:
         return
 
-    token_mapping_factor = (
-        1 if mul_routed_weight else top_k_num
-    )
+    token_mapping_factor = 1 if mul_routed_weight else top_k_num
 
     A_ptrs = _get_ptr(lora_a_stacked, device)
     B_ptrs = _get_ptr(lora_b_stacked, device)
 
-    assert output.dim() == 3, (
-        f"output must be 3-D, got {output.shape}"
-    )
+    assert output.dim() == 3, f"output must be 3-D, got {output.shape}"
 
-    assert (
-        output.stride(0)
-        == output.shape[1] * output.stride(1)
-    ), (
+    assert output.stride(0) == output.shape[1] * output.stride(1), (
         "fused_moe_lora_small_batch requires "
         "output.stride(0) == top_k*stride(1); "
         f"got shape={output.shape} strides={output.stride()}"
@@ -312,9 +277,7 @@ def _run_fused_moe_lora_small_batch(
     N_tiles = triton.cdiv(N_per_slice, BLOCK_N)
     pair_slices = M_grid * num_slices
 
-    sm_count = current_platform.num_compute_units(
-        device.index
-    )
+    sm_count = current_platform.num_compute_units(device.index)
 
     n_tiles_per_program = _pick_small_batch_chunk(
         pair_slices,
@@ -373,11 +336,9 @@ def _run_fused_moe_lora_small_batch(
         BLOCK_N=BLOCK_N,
         BLOCK_K=BLOCK_K,
         NUM_SLICES=num_slices,
-
         # /-------------------- MetaX Modification --------------------\
         NUM_EXPERTS=num_experts,
         # \-----------------------------------------------------------/
-
         num_warps=nw,
         num_stages=ns,
     )

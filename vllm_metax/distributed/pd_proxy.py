@@ -206,7 +206,7 @@ def create_app(
         ps, ds = statuses[: len(prefills)], statuses[len(prefills) :]
         p = 200 if all(status == 200 for status in ps) else 503
         d = 200 if all(status == 200 for status in ds) else 503
-        body = {"prefill": p, "decode": d}
+        body: dict[str, int | list[dict[str, str | int]]] = {"prefill": p, "decode": d}
         if len(prefills) > 1 or len(decodes) > 1:
             body.update(
                 prefills=[

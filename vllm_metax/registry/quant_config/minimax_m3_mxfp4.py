@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # MM31_MXFP4: new, MiniMax-only expert_dtype dispatch and strict MXFP4 loading.
 """Keep FP8 linears; reuse MetaX MXFP4 W4A16 experts without scale recasting."""
 
@@ -51,29 +52,47 @@ class MiniMaxM3Mxfp4MoEMethod(Mxfp4MoEMethod):
         self._loaded_slots = {}
 
     def create_weights(
-        self, layer, num_experts, hidden_size, intermediate_size_per_partition,
-        params_dtype, **extra_weight_attrs,
+        self,
+        layer,
+        num_experts,
+        hidden_size,
+        intermediate_size_per_partition,
+        params_dtype,
+        **extra_weight_attrs,
     ):
         if params_dtype != torch.bfloat16:
             raise ValueError("MiniMax-M3 MXFP4 W4A16 requires --dtype bfloat16")
         if hidden_size % 32 or intermediate_size_per_partition % 32:
             raise ValueError("MiniMax-M3 MXFP4 TP shards must align to group32")
         super().create_weights(
-            layer, num_experts, hidden_size, intermediate_size_per_partition,
-            params_dtype, **extra_weight_attrs,
+            layer,
+            num_experts,
+            hidden_size,
+            intermediate_size_per_partition,
+            params_dtype,
+            **extra_weight_attrs,
         )
         for name in (
-            "w13_weight", "w2_weight", "w13_weight_scale", "w2_weight_scale",
+            "w13_weight",
+            "w2_weight",
+            "w13_weight_scale",
+            "w2_weight_scale",
         ):
             param = getattr(layer, name)
             self._loaded_slots[name] = set()
             param.weight_loader = self._strict_loader(
-                layer, name, param.weight_loader,
+                layer,
+                name,
+                param.weight_loader,
             )
 
     def _strict_loader(self, layer, name, original):
         def load(
-            param, loaded_weight, weight_name, shard_id, expert_id,
+            param,
+            loaded_weight,
+            weight_name,
+            shard_id,
+            expert_id,
             return_success=False,
         ):
             allowed = ("w1", "w3") if name.startswith("w13_") else ("w2",)
@@ -104,12 +123,17 @@ class MiniMaxM3Mxfp4MoEMethod(Mxfp4MoEMethod):
                     f"got {tuple(loaded_weight.shape)}; refusing partial/padded copy"
                 )
             success = original(
-                param, loaded_weight, weight_name, shard_id=shard_id,
-                expert_id=expert_id, return_success=True,
+                param,
+                loaded_weight,
+                weight_name,
+                shard_id=shard_id,
+                expert_id=expert_id,
+                return_success=True,
             )
             if success:
                 self._loaded_slots[name].add((local_id, shard_id))
             return success if return_success else None
+
         return load
 
     def process_weights_after_loading(self, layer):

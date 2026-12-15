@@ -1261,6 +1261,7 @@ def cutlass_moe_mm_w4a16(
         filter_expert=filter_expert,
     )
 
+
 def mctlassEx_fused_moe_mxfp4_w4a16_get_kernel_m(
     a: torch.Tensor,
     b: torch.Tensor,
@@ -1393,6 +1394,7 @@ direct_register_custom_op(
     ),
 )
 
+
 def cutlass_moe_mm_mxfp4_w4a16_get_kernel_m(
     a: torch.Tensor,
     b: torch.Tensor,
@@ -1413,6 +1415,7 @@ def cutlass_moe_mm_mxfp4_w4a16_get_kernel_m(
         K=K,
         topk=topk,
     )
+
 
 def cutlass_moe_mm_mxfp4_w4a16(
     a: torch.Tensor,

@@ -96,8 +96,7 @@ def rejection_sample(
     if not _fingerprint_logged:
         _fingerprint_logged = True
         logger.info(
-            "vllm_metax: patched rejection_sample active "
-            "(RESAMPLE_BLOCK_SIZE=512)"
+            "vllm_metax: patched rejection_sample active (RESAMPLE_BLOCK_SIZE=512)"
         )
     # \-------------------- MetaX Modification --------------------/
     assert target_logits.ndim == 2 and target_logits.stride(-1) == 1

@@ -18,7 +18,7 @@
 from vllm_metax.patch.utils import patch
 
 
-@patch(
+@patch(  # type: ignore[misc, prop-decorator]
     "vllm_metax.registry.quant_config.compressed_tensors_moe.compressed_tensors_moe_w8a8_int8",
     "CompressedTensorsW8A8Int8MoEMethod.supports_eplb",
 )

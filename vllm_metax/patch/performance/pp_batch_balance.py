@@ -17,7 +17,9 @@
 import ast
 import inspect
 import textwrap
+from collections.abc import Callable
 from functools import wraps
+from typing import Any
 
 from vllm.logger import init_logger
 from vllm.v1.core.sched.scheduler import Scheduler
@@ -127,9 +129,13 @@ def _transform_schedule(tree):
         allocation_index, allocation = allocations[0]
         insertion_index, insertion = insertions[0]
         if insertion_index <= allocation_index:
-            raise RuntimeError("PP balancing requires allocation before output insertion")
+            raise RuntimeError(
+                "PP balancing requires allocation before output insertion"
+            )
         computed = (
-            "request.num_computed_tokens" if kind == "running" else "num_computed_tokens"
+            "request.num_computed_tokens"
+            if kind == "running"
+            else "num_computed_tokens"
         )
         skip = (
             "req_index += 1\n    continue"
@@ -175,7 +181,7 @@ def _schedule_with_balance(original):
         raise RuntimeError("Restore/remove the previous PP scheduler patch first")
     tree = _transform_schedule(ast.parse(source))
     ast.increment_lineno(tree, first_line - 1)
-    namespace = {}
+    namespace: dict[str, Any] = {}
     exec(
         compile(tree, inspect.getfile(original), "exec"),
         original.__globals__,
@@ -197,8 +203,10 @@ def _supports_balancing(config):
 
 _original_schedule = Scheduler.schedule
 if getattr(_original_schedule, PATCH_MARKER, None):
-    raise RuntimeError("PP balancing conflicts with an existing Scheduler.schedule patch")
-_balanced_schedule = None
+    raise RuntimeError(
+        "PP balancing conflicts with an existing Scheduler.schedule patch"
+    )
+_balanced_schedule: Callable[..., Any] | None = None
 
 
 @patch("vllm.v1.core.sched.scheduler", "Scheduler.schedule")
@@ -222,6 +230,7 @@ def _schedule_with_pp_balance(self, *args, **kwargs):
             self.max_num_running_reqs,
         )
     state.begin(self)
+    assert _balanced_schedule is not None
     output = _balanced_schedule(self, *args, **kwargs)
     state.finish(output.num_scheduled_tokens)
     return output

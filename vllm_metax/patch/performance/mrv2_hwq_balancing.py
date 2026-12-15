@@ -69,7 +69,7 @@ if _is_enabled():
             _decode_runner.reset(token)
 
     @patch("vllm.v1.worker.gpu.model_runner", "AsyncOutput")
-    class _BalancedAsyncOutput(original_async_output):
+    class _BalancedAsyncOutput(original_async_output):  # type: ignore[valid-type, misc]
         def __init__(self, *args, **kwargs):
             # Preserve the original wait_stream, D2H and copy_event submission.
             super().__init__(*args, **kwargs)

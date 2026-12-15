@@ -91,7 +91,7 @@ from vllm_metax.registry.custom_ops.layers.sparse_attn_indexer.sparse_attn_index
     fused_indexer_q_rope_quant,
 )
 from vllm_metax.registry.custom_ops.layers.sparse_attn_indexer.int8 import (
-    fused_indexer_q_rope_int8_quant
+    fused_indexer_q_rope_int8_quant,
 )
 from vllm.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
@@ -723,9 +723,8 @@ class Indexer(nn.Module):
         self.k_norm = LayerNorm(self.head_dim, eps=1e-6)
         self.softmax_scale = self.head_dim**-0.5
 
-        self.indexer_kv_dtype = (
-            vllm_config.attention_config.resolve_indexer_kv_dtype("fp8" if \
-                current_platform.supports_fp8() else "int8")
+        self.indexer_kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype(
+            "fp8" if current_platform.supports_fp8() else "int8"
         )
         if self.indexer_kv_dtype not in ("bf16", "fp8", "int8"):
             raise ValueError(

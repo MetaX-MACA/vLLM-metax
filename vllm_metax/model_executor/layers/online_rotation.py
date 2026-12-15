@@ -41,9 +41,7 @@ def get_online_rotation_module_config(
     if module_config is None:
         return None
     if not isinstance(module_config, Mapping):
-        raise TypeError(
-            f"online_rotation.modules[{module_name!r}] must be a mapping"
-        )
+        raise TypeError(f"online_rotation.modules[{module_name!r}] must be a mapping")
     return module_config
 
 
@@ -95,9 +93,7 @@ class CompositeHadamardRotation(nn.Module):
         # The public constructor accepts the exporter-facing orientation. The
         # kernel keeps the transposed orientation used by the original module.
         hk_param = hk.detach().T.to(dtype=torch.float32).contiguous()
-        self.register_parameter(
-            "sign", nn.Parameter(sign_param, requires_grad=False)
-        )
+        self.register_parameter("sign", nn.Parameter(sign_param, requires_grad=False))
         self.register_parameter("hk", nn.Parameter(hk_param, requires_grad=False))
         self.register_buffer(
             "h_gemm",
@@ -144,7 +140,7 @@ class CompositeHadamardRotation(nn.Module):
         config: Mapping[str, Any],
         sign: torch.Tensor | None = None,
         hk: torch.Tensor | None = None,
-    ) -> "CompositeHadamardRotation":
+    ) -> CompositeHadamardRotation:
         return cls(
             hidden_size=int(config["hidden_size"]),
             sign=sign,

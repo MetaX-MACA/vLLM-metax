@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 from collections.abc import Iterable
 
 import torch
@@ -63,6 +65,7 @@ from vllm.models.glm5next.nvidia.model import (
 
 from .attention import MacaGlm5NextMLAAttention
 
+
 class MacaGlm5NextDecoderLayer(Glm5NextDecoderLayer):
     def __init__(
         self,
@@ -115,10 +118,10 @@ class MacaGlm5NextDecoderLayer(Glm5NextDecoderLayer):
                 kv_lora_rank=config.kv_lora_rank,
                 max_position_embeddings=config.max_position_embeddings,
                 cache_config=cache_config,
-                #/-------------------MetaX-------------------\#
-                #[TODO] test with quant_config=vllm_config.quant_config, and remove .attention.MacaGlm5NextMLAAttention
+                # /-------------------MetaX-------------------\#
+                # [TODO] test with quant_config=vllm_config.quant_config, and remove .attention.MacaGlm5NextMLAAttention
                 quant_config=None,  # MLA projections are BF16 in checkpoint
-                #\-------------------MetaX-------------------/#
+                # \-------------------MetaX-------------------/#
                 prefix=f"{prefix}.self_attn",
                 topk_indices_buffer=topk_indices_buffer,
                 skip_rope=config.mla_nope,
@@ -195,14 +198,15 @@ class MacaGlm5NextDecoderLayer(Glm5NextDecoderLayer):
             self.mhc_fused_post_pre_op = MHCFusedPostPreOp()
 
             if vllm_config.kernel_config.enable_jit_warmup:
-                #/-------------------MetaX Modification-------------------\#
+                # /-------------------MetaX Modification-------------------\#
                 from vllm_metax.model_executor.kernels.mhc.tilelang_kernels import (
                     _HC_PRENORM_GEMM_TILELANG_KERNEL,
                     _MHC_FUSED_TILELANG_KERNEL,
                     _MHC_POST_TILELANG_KERNEL,
                     _MHC_PRE_BIG_FUSE_TILELANG_KERNEL,
                 )
-                #\-------------------MetaX Modification-------------------/#
+
+                # \-------------------MetaX Modification-------------------/#
                 from vllm.utils.deep_gemm import is_deep_gemm_supported
 
                 include_pre_gemm_splits = is_deep_gemm_supported()
@@ -241,14 +245,10 @@ class MacaGlm5NextDecoderLayer(Glm5NextDecoderLayer):
                 )
 
 
-
-
-
 #################################################
 # Following:
-#   Only substitution for Maca version of classes 
+#   Only substitution for Maca version of classes
 #################################################
-
 
 
 class MacaGlm5NextModel(Glm5NextModel):
@@ -295,7 +295,7 @@ class MacaGlm5NextModel(Glm5NextModel):
 
         def get_layer(prefix: str):
             layer_idx = int(prefix.rsplit(".", 1)[1])
-            return MacaGlm5NextDecoderLayer( # Metax Modification
+            return MacaGlm5NextDecoderLayer(  # Metax Modification
                 vllm_config=vllm_config,
                 config=config,
                 layer_idx=layer_idx,
@@ -327,7 +327,6 @@ class MacaGlm5NextModel(Glm5NextModel):
         )
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
-
         stacked_params_mapping = [
             # (param_name, shard_name, shard_id)
             (".gate_up_proj", ".gate_proj", 0),
@@ -355,7 +354,7 @@ class MacaGlm5NextModel(Glm5NextModel):
                 (
                     layer.mlp.n_redundant_experts
                     for layer in self.layers
-                    if isinstance(layer, MacaGlm5NextDecoderLayer) # Metax Modification
+                    if isinstance(layer, MacaGlm5NextDecoderLayer)  # Metax Modification
                     and isinstance(layer.mlp, Glm5NextMoE)
                 ),
                 0,
@@ -518,7 +517,7 @@ class MacaGlm5NextForCausalLM(Glm5NextForCausalLM):
         self.config = self.model_config.hf_config
         quant_config = vllm_config.quant_config
         self.quant_config = quant_config
-        self.model = MacaGlm5NextModel( # Metax Modification
+        self.model = MacaGlm5NextModel(  # Metax Modification
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         if get_pp_group().is_last_rank:
@@ -543,24 +542,27 @@ class MacaGlm5NextForCausalLM(Glm5NextForCausalLM):
 class MacaGlm5NextForConditionalGeneration(Glm5NextForConditionalGeneration):
     @classmethod
     def get_mamba_state_dtype_from_config(cls, vllm_config: VllmConfig):
-        from .model import MacaGlm5NextForCausalLM # Metax Modification
+        from .model import MacaGlm5NextForCausalLM  # Metax Modification
+
         return MacaGlm5NextForCausalLM.get_mamba_state_dtype_from_config(vllm_config)
 
     @classmethod
     def get_mamba_state_shape_from_config(cls, vllm_config: VllmConfig):
-        from .model import MacaGlm5NextForCausalLM # Metax Modification
+        from .model import MacaGlm5NextForCausalLM  # Metax Modification
+
         return MacaGlm5NextForCausalLM.get_mamba_state_shape_from_config(vllm_config)
 
     @classmethod
     def get_mamba_state_copy_func(cls):
-        from .model import MacaGlm5NextForCausalLM # Metax Modification
+        from .model import MacaGlm5NextForCausalLM  # Metax Modification
+
         return MacaGlm5NextForCausalLM.get_mamba_state_copy_func()
 
     def set_moe_parameters(self) -> None:
         self.moe_mlp_layers = [
             layer.mlp
             for layer in self.language_model.model.layers
-            if isinstance(layer, MacaGlm5NextDecoderLayer) # Metax Modification
+            if isinstance(layer, MacaGlm5NextDecoderLayer)  # Metax Modification
             and isinstance(layer.mlp, Glm5NextMoE)
         ]
         self.moe_layers = [moe.experts for moe in self.moe_mlp_layers]

@@ -34,7 +34,6 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 logger = init_logger(__name__)
 
 
-
 @triton.jit
 def _fused_indexer_q_rope_quant_kernel(
     positions,
@@ -117,6 +116,7 @@ def _fused_indexer_q_rope_quant_kernel(
         weight * q_scale * softmax_scale * head_scale,
     )
 
+
 # mirror vllm.model_executor.layers.sparse_attn_indexer.fused_indexer_q_rope_quant
 def fused_indexer_q_rope_quant(
     positions: torch.Tensor,
@@ -159,6 +159,7 @@ def fused_indexer_q_rope_quant(
         num_warps=1,
     )
     return q_fp8, weights_out
+
 
 @SparseAttnIndexer.register_oot
 class MacaSparseAttnIndexer(SparseAttnIndexer):

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Opt-in per-token INT8 source-packed DeepEP LL path (model independent).
 
 The source rank quantizes + packs (INT8 values and an FP32 scale per token) and
@@ -15,12 +16,14 @@ remaps expert ids before dispatch, so it is compatible. Shared
 experts are supported: the runner feeds them the original BF16 hidden states.
 """
 
+from collections.abc import Callable
+
 import torch
 
 from vllm.utils.torch_utils import direct_register_custom_op
 
 # Set by the runtime adapter: MoERunner.forward before it is wrapped.
-original_runner_forward = None
+original_runner_forward: Callable[..., torch.Tensor] | None = None
 
 # (runner, layer_name, original hidden, packed carrier) while a packed MoE op runs.
 _scope = None
@@ -262,6 +265,8 @@ def _packed_moe(
         # The outer custom op hides the inner moe_forward from compilation
         # passes that collect all_moe_layers. Resolve this runner explicitly;
         # do not consume that pass's positional layer-name counter.
+        if original_runner_forward is None:
+            raise RuntimeError("Source-packed MoE runner is not registered")
         return original_runner_forward(
             runner, hidden, router_logits, input_ids, shared_experts_input
         )

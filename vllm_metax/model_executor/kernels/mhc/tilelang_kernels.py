@@ -411,9 +411,17 @@ def mhc_pre_big_fuse_with_norm_tilelang(
         if T.get_thread_binding() < 64:
             cm = T.alloc_fragment((hc_mult, hc_mult), T.float32)
             for j in T.Parallel(hc_mult):
-                post_mix[i, j] = T.sigmoid(mixes_shared[j + hc_mult] * hc_scale[1] + hc_base[j + hc_mult]) * hc_post_mult_value
+                post_mix[i, j] = (
+                    T.sigmoid(
+                        mixes_shared[j + hc_mult] * hc_scale[1] + hc_base[j + hc_mult]
+                    )
+                    * hc_post_mult_value
+                )
             for j, k in T.Parallel(hc_mult, hc_mult):
-                cm[j, k] = mixes_shared[j * hc_mult + k + hc_mult * 2] * hc_scale[2] + hc_base[j * hc_mult + k + hc_mult * 2]
+                cm[j, k] = (
+                    mixes_shared[j * hc_mult + k + hc_mult * 2] * hc_scale[2]
+                    + hc_base[j * hc_mult + k + hc_mult * 2]
+                )
 
             row_sum = T.alloc_fragment(hc_mult, T.float32)
             col_sum = T.alloc_fragment(hc_mult, T.float32)
@@ -496,7 +504,11 @@ def mhc_pre_big_fuse_with_norm_tilelang(
 
                 ol = T.alloc_fragment(hidden_block, T.float32)
                 for i1_h in T.Parallel(hidden_block):
-                    ol[i1_h] = output_shared[i0_h * hidden_block + i1_h] * rsqrt_norm[0] * w_local[i1_h]
+                    ol[i1_h] = (
+                        output_shared[i0_h * hidden_block + i1_h]
+                        * rsqrt_norm[0]
+                        * w_local[i1_h]
+                    )
 
                 T.copy(ol, layer_input[i, i0_h * hidden_block])
 
@@ -809,7 +821,7 @@ def mhc_post_tilelang(
     hidden: int,
     n_thr: int = 128,
     h_blk: int = 1024,
-    split_h: bool = False
+    split_h: bool = False,
 ) -> tilelang.JITKernel:
     # rename for shorter code
     n = T.dynamic("num_tokens")
@@ -840,7 +852,9 @@ def mhc_post_tilelang(
                 for i1_h, i_hco in T.Parallel(h_blk, hc):
                     x_local[i_hco, i1_h] = c_local[i_hco] * d_local[i1_h]
                     for i_hci in T.serial(hc):
-                        x_local[i_hco, i1_h] += a_local[i_hci, i_hco] * b_local[i_hci, i1_h]
+                        x_local[i_hco, i1_h] += (
+                            a_local[i_hci, i_hco] * b_local[i_hci, i1_h]
+                        )
                 T.copy(x_local, x[i_n, 0, i0_h * h_blk])
             if ENABLE_PDL:
                 T.pdl_trigger()
@@ -1630,9 +1644,14 @@ class MhcPostTileLangKernel(VllmTileLangJitKernel["MhcPostTileLangKernel.Compile
 
     def dispatch(  # type: ignore[override]
         self,
-        **compile_key_fields: int,
+        *,
+        hidden_size: int,
+        hc_mult: int,
+        split_h: bool,
     ) -> CompileKey:
-        return self.CompileKey(**compile_key_fields)
+        return self.CompileKey(
+            hidden_size=hidden_size, hc_mult=hc_mult, split_h=split_h
+        )
 
     def get_warmup_keys(
         self,

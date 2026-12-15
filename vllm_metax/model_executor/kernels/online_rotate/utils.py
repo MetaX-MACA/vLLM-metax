@@ -1,8 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Shape selection and matrix construction for Hadamard kernels."""
 
 from __future__ import annotations
-
-from typing import Tuple
 
 import torch
 
@@ -15,7 +15,7 @@ def is_pow2(value: int) -> bool:
     return value > 0 and (value & (value - 1)) == 0
 
 
-def factor_hadamard_dim(hidden_size: int) -> Tuple[int, int]:
+def factor_hadamard_dim(hidden_size: int) -> tuple[int, int]:
     if hidden_size <= 0:
         raise ValueError("hidden_size must be positive")
     for base_order in KNOWN_HADAMARD_ORDERS:
@@ -67,7 +67,5 @@ def make_hadamard_gemm_matrix(
     matrix = torch.empty((order, order), dtype=torch.float32)
     for row in range(order):
         for column in range(order):
-            matrix[row, column] = (
-                1.0 if (row & column).bit_count() % 2 == 0 else -1.0
-            )
+            matrix[row, column] = 1.0 if (row & column).bit_count() % 2 == 0 else -1.0
     return matrix.to(device=device, dtype=dtype).contiguous()

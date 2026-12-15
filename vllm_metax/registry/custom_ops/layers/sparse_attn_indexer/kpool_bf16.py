@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd.
 """CUDA-graph-safe BF16 storage kernels for the GLM kpool indexer.
 
@@ -103,10 +104,7 @@ def _kpool_softmax_rotate_write_cache_bf16_kernel(
         probability = tl.exp(score - max_score)
         denom += probability
         key = tl.load(
-            slot_k_ptr
-            + row * slot_k_stride_0
-            + slot * slot_k_stride_1
-            + offs,
+            slot_k_ptr + row * slot_k_stride_0 + slot * slot_k_stride_1 + offs,
             mask=load_mask,
             other=0.0,
         ).to(tl.float32)
@@ -119,9 +117,7 @@ def _kpool_softmax_rotate_write_cache_bf16_kernel(
     page = loc // PAGE_SIZE
     page_offset = loc % PAGE_SIZE
     cache_offsets = (
-        page * cache_stride_0
-        + page_offset * cache_stride_1
-        + offs * cache_stride_2
+        page * cache_stride_0 + page_offset * cache_stride_1 + offs * cache_stride_2
     )
     tl.store(cache_ptr + cache_offsets, rotated, mask=load_mask)
 
@@ -162,9 +158,7 @@ def kpool_compress_insert_bf16(
     positions = torch.arange(num_tokens, device=k.device)
     write_mask = (slot_mapping >= 0) & (positions >= kpool - 1)
     offsets = torch.arange(kpool, device=k.device)
-    gather_indices = (
-        positions.sub(kpool - 1).clamp_min(0)[:, None] + offsets[None, :]
-    )
+    gather_indices = positions.sub(kpool - 1).clamp_min(0)[:, None] + offsets[None, :]
     slot_k = k[gather_indices].contiguous()
     slot_score = gate_score[gather_indices].contiguous()
     ape = ape.contiguous()
@@ -278,7 +272,9 @@ def gather_paged_k_bf16(
             f"Cache head dim {kv_cache.shape[2]} does not match dst {dst_k.shape[1]}"
         )
     if block_table.ndim != 2 or cu_seq_lens.ndim != 1:
-        raise ValueError("Expected block_table [batch, blocks] and cu_seq_lens [batch+1]")
+        raise ValueError(
+            "Expected block_table [batch, blocks] and cu_seq_lens [batch+1]"
+        )
     if cu_seq_lens.shape[0] != block_table.shape[0] + 1:
         raise ValueError("cu_seq_lens length must equal batch size + 1")
 
@@ -355,9 +351,7 @@ def _kpool_decode_update_batched_bf16_kernel(
         tail_block_valid = (
             (tail_slot >= 0) & (tail_block >= 0) & (tail_block < num_tail_blocks)
         )
-        cache_loc_valid = (
-            (cache_loc >= 0) & (cache_loc < num_cache_blocks * PAGE_SIZE)
-        )
+        cache_loc_valid = (cache_loc >= 0) & (cache_loc < num_cache_blocks * PAGE_SIZE)
         completes_pool = (
             (position >= 0)
             & tail_block_valid
@@ -366,18 +360,12 @@ def _kpool_decode_update_batched_bf16_kernel(
         )
 
         current_key = tl.load(
-            key_ptr
-            + request * key_stride_0
-            + token_idx * key_stride_1
-            + offs,
+            key_ptr + request * key_stride_0 + token_idx * key_stride_1 + offs,
             mask=dim_mask,
             other=0.0,
         ).to(tl.float32)
         current_score = tl.load(
-            score_ptr
-            + request * score_stride_0
-            + token_idx * score_stride_1
-            + offs,
+            score_ptr + request * score_stride_0 + token_idx * score_stride_1 + offs,
             mask=dim_mask,
             other=0.0,
         ).to(tl.float32)

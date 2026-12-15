@@ -74,9 +74,12 @@ def dsa_indexer_uses_fp4(vllm_config: VllmConfig) -> bool:
         )
     return use_fp4
 
-def dsa_dsv41_indexer_use(vllm_config: VllmConfig) -> bool:
-    """Whether the DeepSeek sparse indexer should use the MXFP4 K cache."""
-    kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype("fp8" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "int8")
+
+def dsa_dsv41_indexer_use(vllm_config: VllmConfig) -> tuple[bool, bool]:
+    """Return the MXFP4 and INT8 cache flags for the DeepSeek sparse indexer."""
+    kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype(
+        "fp8" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "int8"
+    )
     if kv_dtype not in DSA_INDEXER_KV_DTYPES:
         raise ValueError(
             f"indexer_kv_dtype={kv_dtype!r} is not supported by the DeepSeek "
@@ -91,6 +94,7 @@ def dsa_dsv41_indexer_use(vllm_config: VllmConfig) -> bool:
             "earlier architectures are not supported."
         )
     return use_fp4, use_int8
+
 
 class PrepareUniformDecodeKernel(
     VllmTritonJitKernel["PrepareUniformDecodeKernel.CompileKey"]
@@ -1518,7 +1522,9 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                 )
                 if metadata.shape[0] > self.scheduler_metadata_buffer.shape[0]:
                     self.scheduler_metadata_buffer = torch.empty(
-                        (metadata.shape[0] + 512, 2), dtype=torch.int32, device=self.device
+                        (metadata.shape[0] + 512, 2),
+                        dtype=torch.int32,
+                        device=self.device,
                     )
                 schedule_metadata = self.scheduler_metadata_buffer[: metadata.shape[0]]
                 schedule_metadata[:] = metadata

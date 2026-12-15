@@ -30,13 +30,15 @@ from vllm.model_executor.utils import replace_parameter
 
 logger = init_logger(__name__)
 
+
 @register_quantization_config("mxfp4")
 class MacaMxfp4Config(Mxfp4Config):
     def _make_moe_method(self, moe: FusedMoEConfig) -> FusedMoEMethodBase:
         """MoE method for RoutedExperts. Subclasses override to pick a
         checkpoint-specific kernel family."""
         return Mxfp4MoEMethod(moe)
-    
+
+
 class Mxfp4MoEMethod(_vllm_Mxfp4MoEMethod):
     def __init__(self, moe: FusedMoEConfig):
         super(_vllm_Mxfp4MoEMethod, self).__init__(moe)
@@ -61,7 +63,7 @@ class Mxfp4MoEMethod(_vllm_Mxfp4MoEMethod):
         act_dtype: torch.dtype,
         moe_parallel_config: FusedMoEParallelConfig,
     ) -> tuple[int, int]:
-        hidden_size, intermediate_size_per_partition = super(Mxfp4MoEMethod, self).maybe_roundup_sizes(
+        hidden_size, intermediate_size_per_partition = super().maybe_roundup_sizes(
             hidden_size=hidden_size,
             intermediate_size_per_partition=intermediate_size_per_partition,
             act_dtype=act_dtype,
@@ -151,7 +153,7 @@ class Mxfp4MoEMethod(_vllm_Mxfp4MoEMethod):
 
         uses_triton_weight_format = self.mxfp4_backend in TRITON_BACKENDS
         if not uses_triton_weight_format:
-            assert False
+            raise AssertionError("Expected a Triton MXFP4 weight format")
         else:
             layer.w13_weight = w13
             layer.w2_weight = w2

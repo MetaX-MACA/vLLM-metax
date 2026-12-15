@@ -16,6 +16,7 @@ from vllm.platforms import PlatformEnum, current_platform
 
 import torch
 
+
 def _allocate_gptq_workspaces(
     x_2d: torch.Tensor,
     qweight: torch.Tensor,
@@ -101,6 +102,8 @@ def _ensure_gptq_shuffle_compat() -> None:
     def compat(q_weight: torch.Tensor, bit: int) -> None:
         op = getattr(torch.ops._C, "gptq_shuffle", None)
         if op is None:
+            if current is None:
+                raise RuntimeError("GPTQ shuffle is unavailable")
             current(q_weight, bit)
             return
 
@@ -115,7 +118,7 @@ def _ensure_gptq_shuffle_compat() -> None:
         q_perm = torch.empty((0,), dtype=torch.int32, device=q_weight.device)
         op(q_weight, q_perm, bit)
 
-    compat.__vllm_metax_gptq_shuffle_compat__ = True
+    compat.__vllm_metax_gptq_shuffle_compat__ = True  # type: ignore[attr-defined]
     vllm_ops.gptq_shuffle = compat
 
 

@@ -579,8 +579,12 @@ def tf32_hc_prenorm_gemm(
         out,
         sqrsum,
         num_split,
-        backend = "torch" if (mx_envs.VLLM_METAX_SUPPORTS_FP8 and not
-            mx_envs.VLLM_METAX_TF32_HC_PRENORM_GEMM_IMPL_MCTLASSEX) else "mctlassEx",
+        backend="torch"
+        if (
+            mx_envs.VLLM_METAX_SUPPORTS_FP8
+            and not mx_envs.VLLM_METAX_TF32_HC_PRENORM_GEMM_IMPL_MCTLASSEX
+        )
+        else "mctlassEx",
     )
 
 

@@ -44,9 +44,7 @@ class MacaMiniMaxM3MxFp8Config(ModelOptMxFp8Config):
             and hf_quant_cfg.get("moe_quant_algo") == "NVFP4"
         ):
             return "modelopt_mxfp8"
-        return super().override_quantization_method(
-            hf_quant_cfg, user_quant, hf_config
-        )
+        return super().override_quantization_method(hf_quant_cfg, user_quant, hf_config)
 
     @classmethod
     def from_config(cls, config: dict[str, Any]):

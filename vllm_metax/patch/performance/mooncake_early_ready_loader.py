@@ -26,13 +26,13 @@ def _install(connector_cls):
     return connector_cls
 
 
-@patch(_FACTORY, "KVConnectorFactory.get_connector_class")
+@patch(_FACTORY, "KVConnectorFactory.get_connector_class")  # type: ignore[misc]
 @classmethod
 def get_connector_class(cls, kv_transfer_config):
     return _install(_get_class(cls, kv_transfer_config))
 
 
-@patch(_FACTORY, "KVConnectorFactory.get_connector_class_by_name")
+@patch(_FACTORY, "KVConnectorFactory.get_connector_class_by_name")  # type: ignore[misc]
 @classmethod
 def get_connector_class_by_name(cls, connector_name):
     return _install(_get_class_by_name(cls, connector_name))

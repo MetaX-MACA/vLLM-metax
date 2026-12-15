@@ -23,6 +23,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import GroupShape
 
 from vllm.model_executor.utils import set_weight_attrs
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
+from vllm.model_executor.layers.fused_moe.modular_kernel import FusedMoEExpertsModular
 from vllm_metax.model_executor.layers.fused_moe.experts.triton_moe import TritonExperts
 from vllm_metax.model_executor.layers.fused_moe.oracle.int8 import make_int8_moe_kernel
 # -----------------------------------------------------------
@@ -78,7 +79,7 @@ class CompressedTensorsW4A8Int4MoEMethod(vllm_ctm.CompressedTensorsMoEMethod):
             raise ValueError("This method only supports 4-bit weights (num_bits=4).")
 
         self.static_input_scales = False  # always dynamic per token
-        self.experts_cls = TritonExperts
+        self.experts_cls: type[FusedMoEExpertsModular] = TritonExperts
         if self.moe.moe_parallel_config.use_deepep_ll_kernels:
             if self.group_size != -1:
                 raise NotImplementedError("DeepEP LL W4A8 requires per-channel weights")

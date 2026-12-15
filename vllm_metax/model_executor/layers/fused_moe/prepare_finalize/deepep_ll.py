@@ -168,7 +168,9 @@ class MacaDeepEPLLPrepareAndFinalize(DeepEPLLPrepareAndFinalize):
         # \---------------- MetaX Modification ---------------/
         self.handles[a2a_idx] = handle
         if not hasattr(self, "_metax_wire_states"):
-            self._metax_wire_states = {}
+            self._metax_wire_states: dict[
+                int, tuple[int, int, torch.Tensor, torch.Tensor] | None
+            ] = {}
         self._metax_wire_states[a2a_idx] = None
         if transport_experts != num_experts:
             assert (

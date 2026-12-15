@@ -1,7 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Final fused TileLang Hadamard implementation for wave64 GPUs."""
 
 import math
-from typing import Dict, Tuple
+from collections.abc import Callable
+from typing import Any
 
 import torch
 import tilelang
@@ -96,13 +99,9 @@ def make_hadamard_kernel(
 
             # 1. Dense H16/H32/H64 primitive.
             if use_gemm:
-                h_gemm_shared = T.alloc_shared(
-                    (gemm_order, gemm_order), dtype
-                )
+                h_gemm_shared = T.alloc_shared((gemm_order, gemm_order), dtype)
                 gemm_input = T.alloc_shared((gemm_rows, gemm_order), dtype)
-                gemm_output = T.alloc_fragment(
-                    (gemm_rows, gemm_order), T.float32
-                )
+                gemm_output = T.alloc_fragment((gemm_rows, gemm_order), T.float32)
                 for row, column in T.Parallel(gemm_order, gemm_order):
                     h_gemm_shared[row, column] = h_gemm[row, column]
 
@@ -156,9 +155,7 @@ def make_hadamard_kernel(
                         local_pair = pair_id - block * pairs_per_block
                         group = local_pair // stride
                         offset = local_pair - group * stride
-                        left_index = (
-                            block * width + group * (2 * stride) + offset
-                        )
+                        left_index = block * width + group * (2 * stride) + offset
                         right_index = left_index + stride
                         left = shared[left_index]
                         right = shared[right_index]
@@ -184,8 +181,7 @@ def make_hadamard_kernel(
                             else:
                                 coefficient = hk[input_block, output_block]
                             accumulator += (
-                                shared[input_block * width + position]
-                                * coefficient
+                                shared[input_block * width + position] * coefficient
                             )
                         result = accumulator * scale
                     if inverse:
@@ -195,7 +191,7 @@ def make_hadamard_kernel(
     return kernel
 
 
-_KERNEL_CACHE: Dict[Tuple[int, int, int, bool, str, int], object] = {}
+_KERNEL_CACHE: dict[tuple[int, int, int, bool, str, int], Callable[..., Any]] = {}
 
 
 def hadamard(
@@ -230,9 +226,7 @@ def hadamard(
     if hk.shape != (base_order, base_order):
         raise ValueError(f"hk must have shape ({base_order}, {base_order})")
     if h_gemm.shape != (gemm_order, gemm_order):
-        raise ValueError(
-            f"h_gemm must have shape ({gemm_order}, {gemm_order})"
-        )
+        raise ValueError(f"h_gemm must have shape ({gemm_order}, {gemm_order})")
 
     device_id = x.device.index
     key = (

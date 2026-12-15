@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Shape-specific autotune configuration for the TileLang Hadamard kernel."""
 
 from __future__ import annotations
@@ -54,8 +56,7 @@ def supply_hadamard_inputs(params: list[KernelParam]) -> list[Any]:
             inputs.append(AUTOTUNE_TOKENS)
             continue
         shape = [
-            dim if isinstance(dim, int) else AUTOTUNE_TOKENS
-            for dim in param.shape
+            dim if isinstance(dim, int) else AUTOTUNE_TOKENS for dim in param.shape
         ]
         inputs.append(supply(KernelParam(dtype=param.dtype, shape=shape)))
     return inputs

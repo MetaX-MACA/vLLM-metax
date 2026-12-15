@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import functools
-import os
 from typing import Any
 
 import torch
@@ -39,6 +38,7 @@ from vllm_metax.patch.utils import patch
 import vllm_metax.envs as mx_envs
 
 _original_gpu_model_runner_init = GPUModelRunner.__init__
+
 
 def _copy_prompt_logprobs(value: Any) -> Any:
     if value is None:
@@ -101,9 +101,7 @@ class SynchronousAsyncOutput(AsyncModelRunnerOutput):
                 )
             )
             if envs.VLLM_RAISE_ON_LOGIT_NANS:
-                raise_if_nan_logits(
-                    self.model_runner_output.num_nans_in_logits
-                )
+                raise_if_nan_logits(self.model_runner_output.num_nans_in_logits)
 
         if self.sampler_output.logprobs_tensors is not None:
             self.model_runner_output.logprobs = (
@@ -131,9 +129,7 @@ class SynchronousAsyncOutput(AsyncModelRunnerOutput):
 
 
 @functools.wraps(_original_gpu_model_runner_init)
-def _metax_gpu_model_runner_init(
-    self: Any, *args: Any, **kwargs: Any
-) -> None:
+def _metax_gpu_model_runner_init(self: Any, *args: Any, **kwargs: Any) -> None:
     _original_gpu_model_runner_init(self, *args, **kwargs)
 
     # /-------------------- MetaX Modification --------------------\
@@ -147,12 +143,8 @@ def _metax_gpu_model_runner_init(
 if mx_envs.VLLM_METAX_DISABLE_ASYNC_OUTPUT:
     # The patch utility rejects duplicate target installation, so install each
     # target exactly once when this module is imported by the MetaX plugin.
-    SynchronousAsyncOutput = patch(
-        "vllm.v1.worker.gpu.async_utils", "AsyncOutput"
-    )(SynchronousAsyncOutput)
-    SynchronousAsyncOutput = patch(
-        "vllm.v1.worker.gpu.model_runner", "AsyncOutput"
-    )(SynchronousAsyncOutput)
+    patch("vllm.v1.worker.gpu.async_utils", "AsyncOutput")(SynchronousAsyncOutput)
+    patch("vllm.v1.worker.gpu.model_runner", "AsyncOutput")(SynchronousAsyncOutput)
     _metax_gpu_model_runner_init = patch(
         "vllm.v1.worker.gpu.model_runner", "GPUModelRunner.__init__"
     )(_metax_gpu_model_runner_init)

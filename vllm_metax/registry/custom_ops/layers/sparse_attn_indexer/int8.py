@@ -97,9 +97,7 @@ def _indexer_k_quant_and_cache_int8_kernel(
         mask=valid & dim_mask,
     )
 
-    scale_offset = (
-        (page * page_stride + block_size * head_dim) // 4 + page_offset
-    )
+    scale_offset = (page * page_stride + block_size * head_dim) // 4 + page_offset
     tl.store(kv_cache_fp32_ptr + scale_offset, scale, mask=valid)
 
 
@@ -128,8 +126,7 @@ def _indexer_k_quant_and_cache_int8(
         )
     if kv_cache.shape[-1] != head_dim + 4:
         raise ValueError(
-            f"INT8 indexer cache width must be {head_dim + 4}, "
-            f"got {kv_cache.shape[-1]}"
+            f"INT8 indexer cache width must be {head_dim + 4}, got {kv_cache.shape[-1]}"
         )
 
     num_tokens = slot_mapping.shape[0]
@@ -150,7 +147,6 @@ def _indexer_k_quant_and_cache_int8(
         EPS=1e-4,
         num_warps=1,
     )
-
 
 
 @triton.jit
@@ -219,9 +215,7 @@ def _fused_indexer_q_rope_int8_quant_kernel(
     amax = tl.maximum(amax, tl.max(tl.abs(nope)))
     q_scale = tl.where(amax > 0.0, amax / 127.0, 1.0)
 
-    q_int8_base = (
-        q_int8_ptr + token_idx * q_int8_stride0 + head_idx * q_int8_stride1
-    )
+    q_int8_base = q_int8_ptr + token_idx * q_int8_stride0 + head_idx * q_int8_stride1
     if IS_NEOX:
         tl.store(
             q_int8_base + half_offsets,
@@ -245,9 +239,7 @@ def _fused_indexer_q_rope_int8_quant_kernel(
         _quantize_indexer_q_int8(nope, q_scale),
     )
 
-    weight = tl.load(
-        weights_ptr + token_idx * weights_stride + head_idx
-    ).to(tl.float32)
+    weight = tl.load(weights_ptr + token_idx * weights_stride + head_idx).to(tl.float32)
     tl.store(
         weights_out_ptr + token_idx * weights_out_stride + head_idx,
         weight * q_scale * softmax_scale * head_scale,
@@ -296,7 +288,6 @@ def fused_indexer_q_rope_int8_quant(
         num_warps=1,
     )
     return q_int8, weights_out
-
 
 
 @eager_break_during_capture

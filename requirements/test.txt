@@ -163,7 +163,9 @@ datasets==3.6.0
 decorator==5.1.1
     # via librosa
 decord==0.6.0
-    # via -r requirements/test.in
+    # via
+    #   -r requirements/common.txt
+    #   -r requirements/test.in
 depyf==0.20.0
     # via -r requirements/common.txt
 detect-installer==0.1.0

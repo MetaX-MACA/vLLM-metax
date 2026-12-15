@@ -721,7 +721,8 @@ class FlashMLASparseMetadataBuilder(
             ].numpy()
             uniform_query_len = (
                 int(query_starts_np[1] - query_starts_np[0])
-                if num_decodes > 0 and query_starts_np.size == num_decodes + 1 else 0
+                if num_decodes > 0 and query_starts_np.size == num_decodes + 1
+                else 0
             )
             uniform_unpadded = (
                 uniform_query_len > 0
@@ -1933,14 +1934,14 @@ class FlashMLASparseImpl(
 
             if self.qk_rope_head_dim == 0:
                 # Copy only the real heads into the head-padded workspace.
-                q[:, :ql_nope.shape[1], :].copy_(ql_nope)
+                q[:, : ql_nope.shape[1], :].copy_(ql_nope)
             else:
                 ops.concat_mla_q(ql_nope, q_pe, q)
 
             # The shared workspace may contain data from previous uses.
             # Initialize padded heads for both copy and concat paths.
             if q.shape[1] > ql_nope.shape[1]:
-                q[:, ql_nope.shape[1]:, :].zero_()
+                q[:, ql_nope.shape[1] :, :].zero_()
         else:
             actual_num_heads = q.shape[1]
 

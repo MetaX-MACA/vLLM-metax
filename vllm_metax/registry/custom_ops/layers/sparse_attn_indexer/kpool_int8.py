@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd.
 """CUDA-graph-safe INT8 kernels for the GLM kpool indexer.
 
@@ -148,18 +149,13 @@ def _kpool_softmax_rotate_write_cache_int8_kernel(
         probability = tl.exp(score - max_score)
         denominator += probability
         key = tl.load(
-            slot_k_ptr
-            + row * slot_k_stride_0
-            + slot * slot_k_stride_1
-            + offsets,
+            slot_k_ptr + row * slot_k_stride_0 + slot * slot_k_stride_1 + offsets,
             mask=load_mask,
             other=0.0,
         ).to(tl.float32)
         acc += key * probability
 
-    pooled = tl.where(do_write, acc / denominator, 0.0).to(tl.bfloat16).to(
-        tl.float32
-    )
+    pooled = tl.where(do_write, acc / denominator, 0.0).to(tl.bfloat16).to(tl.float32)
     rotated = _hadamard128(pooled).to(tl.bfloat16).to(tl.float32)
     absmax = tl.maximum(tl.max(tl.abs(rotated), axis=0), 1e-4)
     scale = absmax / 127.0
@@ -167,13 +163,9 @@ def _kpool_softmax_rotate_write_cache_int8_kernel(
 
     page = loc // PAGE_SIZE
     page_offset = loc % PAGE_SIZE
-    value_offsets = (
-        page * CACHE_BYTES_PER_PAGE + page_offset * HEAD_DIM + offsets
-    )
+    value_offsets = page * CACHE_BYTES_PER_PAGE + page_offset * HEAD_DIM + offsets
     scale_offset = (
-        page * (CACHE_BYTES_PER_PAGE // 4)
-        + SCALE_OFFSET_BYTES // 4
-        + page_offset
+        page * (CACHE_BYTES_PER_PAGE // 4) + SCALE_OFFSET_BYTES // 4 + page_offset
     )
     tl.store(cache_int8_ptr + value_offsets, quantized, mask=load_mask)
     tl.store(cache_fp32_ptr + scale_offset, scale, mask=do_write)
@@ -207,9 +199,7 @@ def kpool_compress_insert_int8(
     positions = torch.arange(num_tokens, device=k.device)
     write_mask = (slot_mapping >= 0) & (positions >= kpool - 1)
     offsets = torch.arange(kpool, device=k.device)
-    gather_indices = (
-        positions.sub(kpool - 1).clamp_min(0)[:, None] + offsets[None, :]
-    )
+    gather_indices = positions.sub(kpool - 1).clamp_min(0)[:, None] + offsets[None, :]
     slot_k = k[gather_indices].contiguous()
     slot_score = gate_score[gather_indices].contiguous()
     locations = slot_mapping.to(torch.int64).contiguous()
@@ -289,29 +279,18 @@ def _kpool_decode_update_batched_int8_kernel(
         tail_valid = (
             (tail_slot >= 0) & (tail_block >= 0) & (tail_block < num_tail_blocks)
         )
-        cache_valid = (
-            (cache_loc >= 0) & (cache_loc < num_cache_blocks * PAGE_SIZE)
-        )
+        cache_valid = (cache_loc >= 0) & (cache_loc < num_cache_blocks * PAGE_SIZE)
         completes_pool = (
-            (position >= 0)
-            & tail_valid
-            & cache_valid
-            & (pool_slot == POOL_SIZE - 1)
+            (position >= 0) & tail_valid & cache_valid & (pool_slot == POOL_SIZE - 1)
         )
 
         current_key = tl.load(
-            key_ptr
-            + request * key_stride_0
-            + token_idx * key_stride_1
-            + offsets,
+            key_ptr + request * key_stride_0 + token_idx * key_stride_1 + offsets,
             mask=dim_mask,
             other=0.0,
         ).to(tl.float32)
         current_score = tl.load(
-            score_ptr
-            + request * score_stride_0
-            + token_idx * score_stride_1
-            + offsets,
+            score_ptr + request * score_stride_0 + token_idx * score_stride_1 + offsets,
             mask=dim_mask,
             other=0.0,
         ).to(tl.float32)
@@ -515,9 +494,7 @@ def _validate_int8_cache(kv_cache: torch.Tensor, head_dim: int) -> None:
         raise TypeError(f"INT8 kpool requires uint8 storage, got {kv_cache.dtype}")
     if kv_cache.ndim != 3 or kv_cache.shape[2] != head_dim + 4:
         raise ValueError(
-            f"Expected INT8 cache [blocks, page, {head_dim + 4}], got "
-            f"{kv_cache.shape}"
+            f"Expected INT8 cache [blocks, page, {head_dim + 4}], got {kv_cache.shape}"
         )
     if kv_cache.stride(0) % 4 != 0:
         raise ValueError("INT8 cache page stride must be divisible by 4 bytes")
-

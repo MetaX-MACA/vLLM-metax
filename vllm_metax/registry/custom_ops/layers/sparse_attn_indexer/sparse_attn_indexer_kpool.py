@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Custom Sparse Attention Indexer layers."""
 
@@ -27,7 +28,6 @@ from vllm_metax.v1.attention.backends.mla.indexer import (
 from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
 from vllm.v1.worker.workspace import current_workspace_manager
 
-from vllm import _custom_ops as ops
 from vllm_metax import _custom_ops as mx_ops
 
 from vllm.model_executor.layers.sparse_attn_indexer_kpool import (
@@ -132,6 +132,7 @@ def _paged_mqa_logits_by_dtype(
         max_model_len,
         clean_logits=clean_logits,
     )
+
 
 @eager_break_during_capture
 def sparse_attn_indexer_kpool(
@@ -252,8 +253,7 @@ def sparse_attn_indexer_kpool(
         )
     if use_int8_cache and kv_cache.dtype != torch.uint8:
         raise TypeError(
-            f"INT8 GLM indexer query requires uint8 cache storage, got "
-            f"{kv_cache.dtype}"
+            f"INT8 GLM indexer query requires uint8 cache storage, got {kv_cache.dtype}"
         )
 
     attn_metadata_narrowed = attn_metadata[k_cache_prefix]
@@ -435,7 +435,7 @@ def sparse_attn_indexer_kpool(
                     )
 
             q_slice = q_quant[chunk.token_start : chunk.token_end]
-            q_scale_slice = (
+            _q_scale_slice = (
                 q_scale[chunk.token_start : chunk.token_end]
                 if q_scale is not None
                 else None
@@ -450,7 +450,7 @@ def sparse_attn_indexer_kpool(
                 q_slice_cast = q_slice
                 k_quant_cast = k_quant
                 k_scale_cast = k_scale.view(torch.float32).squeeze(-1)
-           
+
             logits = _mqa_logits_by_dtype(
                 # --------------------------------------
                 # Note(Metax): fp8_mqa_logits only support fp8
@@ -671,14 +671,14 @@ def sparse_attn_indexer_kpool(
                 padded_q_quant_decode_tokens = pack_seq_triton(
                     q_quant[:num_decode_tokens], decode_lens, pad_value=0
                 )
-                padded_q_scale = pack_seq_triton(
+                _padded_q_scale = pack_seq_triton(
                     q_scale[:num_decode_tokens], decode_lens, pad_value=0
                 )
             else:
                 padded_q_quant_decode_tokens = pack_seq_triton(
                     q_quant[:num_decode_tokens], decode_lens
                 )
-                padded_q_scale = None
+                _padded_q_scale = None
             padded_weights = pack_seq_triton(
                 weights[:num_decode_tokens], decode_lens, pad_value=0
             ).reshape(-1, *weights.shape[1:])
@@ -687,11 +687,11 @@ def sparse_attn_indexer_kpool(
                 decode_lens.shape[0], -1, *q_quant.shape[1:]
             )
             if q_scale is not None:
-                padded_q_scale = q_scale[:num_decode_tokens].reshape(
+                _padded_q_scale = q_scale[:num_decode_tokens].reshape(
                     decode_lens.shape[0], -1, *q_scale.shape[1:]
                 )
             else:
-                padded_q_scale = None
+                _padded_q_scale = None
             padded_weights = weights[:num_decode_tokens]
         # TODO: move and optimize below logic with triton kernels
         batch_size = padded_q_quant_decode_tokens.shape[0]

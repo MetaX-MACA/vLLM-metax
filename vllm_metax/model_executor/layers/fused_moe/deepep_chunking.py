@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Bounded DeepEP dispatch/combine scheduling shared by modular MoE kernels."""
 
 import torch

@@ -1,9 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 """Fused FP32 Engram gate with a single final cast to the activation dtype."""
 
 import torch
-import triton
-import triton.language as tl
-from triton.language.extra import libdevice
+from vllm.triton_utils import tl, tldevice, triton
 
 
 @triton.jit
@@ -13,7 +13,7 @@ def _engram_gate_kernel(
     KV,
     QW,
     KW,
-    O,
+    OUT,
     D: tl.constexpr,
     HC: tl.constexpr,
     EPS: tl.constexpr,
@@ -39,9 +39,9 @@ def _engram_gate_kernel(
         tl.sum(key * key, 0) / D + EPS
     )
     dot = tl.sum((query * weight) * key, 0) * rstd * (D**-0.5)
-    gate = tl.sigmoid(libdevice.copysign(tl.sqrt(tl.maximum(tl.abs(dot), CLAMP)), dot))
+    gate = tl.sigmoid(tldevice.copysign(tl.sqrt(tl.maximum(tl.abs(dot), CLAMP)), dot))
     value = tl.load(KV + token * (HC + 1) * D + HC * D + col, mask, 0).to(tl.float32)
-    tl.store(O + row * D + col, x + gate * value, mask)
+    tl.store(OUT + row * D + col, x + gate * value, mask)
 
 
 def fused_engram_gate(

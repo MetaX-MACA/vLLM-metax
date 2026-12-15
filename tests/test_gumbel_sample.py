@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -11,6 +12,7 @@ from vllm.v1.worker.gpu.sample.sampler import Sampler
 from vllm_metax.patch.performance import gumbel_sample as metax_gumbel
 
 
+@pytest.mark.skipif(not metax_gumbel.use_mcoplib, reason="mcoplib sampler unavailable")
 @pytest.mark.parametrize(
     ("active_indices", "expected_all_greedy"),
     [([1, 3], True), ([1, 2], False), ([0, 2], False)],
@@ -35,7 +37,7 @@ def test_all_greedy_uses_active_request_slots(
 
     with (
         patch.object(metax_gumbel, "apply_top_k_top_p", side_effect=lambda x, *_: x),
-        patch.object(metax_gumbel, "mcop_gumbel_sample", return_value=sampled) as op,
+        patch.object(metax_gumbel, "gumbel_sample", return_value=sampled) as op,
     ):
         result, processed = Sampler.sample(
             sampler,

@@ -28,6 +28,7 @@ from vllm_metax.patch.utils import patch
 
 logger = init_logger(__name__)
 
+
 @patch("vllm.model_executor.layers.fused_moe.utils", "_int8_quantize")
 def _int8_quantize(
     A: torch.Tensor,
@@ -126,6 +127,7 @@ def moe_kernel_quantize_input(
         mx_alignment,
     )
 
+
 def _repoint_import_aliases(replacement: Any, original: Any) -> None:
     """Re-point modules that already imported ``moe_kernel_quantize_input``.
 
@@ -160,6 +162,4 @@ def _repoint_import_aliases(replacement: Any, original: Any) -> None:
             )
 
 
-_repoint_import_aliases(
-    moe_kernel_quantize_input, _moe_kernel_quantize_input_original
-)
+_repoint_import_aliases(moe_kernel_quantize_input, _moe_kernel_quantize_input_original)

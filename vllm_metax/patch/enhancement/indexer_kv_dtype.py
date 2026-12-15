@@ -15,9 +15,8 @@ from pydantic.dataclasses import rebuild_dataclass
 from vllm.config import attention as attention_config_module
 from vllm.config.attention import AttentionConfig
 
-_METAX_INDEXER_KV_DTYPE = Literal[
-    "auto", "bf16", "fp8", "int8", "mxfp4", "nvfp4"
-]
+_METAX_INDEXER_KV_DTYPE = Literal["auto", "bf16", "fp8", "int8", "mxfp4", "nvfp4"]
+
 
 def _enable_int8_indexer_kv_dtype() -> None:
     """Extend vLLM's AttentionConfig with MetaX's INT8 Indexer cache type.
@@ -34,9 +33,9 @@ def _enable_int8_indexer_kv_dtype() -> None:
     attention_config_module.IndexerKVDType = _METAX_INDEXER_KV_DTYPE
     AttentionConfig.__annotations__["indexer_kv_dtype"] = _METAX_INDEXER_KV_DTYPE
     dataclass_field.type = _METAX_INDEXER_KV_DTYPE
-    AttentionConfig.__pydantic_fields__["indexer_kv_dtype"].annotation = (
-        _METAX_INDEXER_KV_DTYPE
-    )
+    AttentionConfig.__pydantic_fields__[
+        "indexer_kv_dtype"
+    ].annotation = _METAX_INDEXER_KV_DTYPE
     rebuild_dataclass(AttentionConfig, force=True)
 
 

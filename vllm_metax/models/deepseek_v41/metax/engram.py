@@ -565,23 +565,27 @@ class Engram(BaseEngram):
     _prefetch_stream: torch.cuda.Stream | None = None
 
     def __init__(
-        self, 
-        config, 
-        quant_config, 
-        layout, 
-        layer_hash_index, 
-        use_sequence_parallel, 
-        prefix
+        self,
+        config,
+        quant_config,
+        layout,
+        layer_hash_index,
+        use_sequence_parallel,
+        prefix,
     ):
-
         super().__init__(
-            config, quant_config, layout, layer_hash_index, use_sequence_parallel, prefix
+            config,
+            quant_config,
+            layout,
+            layer_hash_index,
+            use_sequence_parallel,
+            prefix,
         )
-        
+
         layer_id = layout.layer_ids[layer_hash_index]
         rotation_name = f"model.layers.{layer_id}.engram.global_rotation"
         rotation_config = get_online_rotation_module_config(config, rotation_name)
-        
+
         if rotation_config is not None:
             self.global_rotation = build_rotation(rotation_config)
         elif not hasattr(self, "global_rotation"):
@@ -658,21 +662,19 @@ class Engram(BaseEngram):
         return super()._ready_rows(num_tokens)
 
     def forward(
-        self, 
-        hidden_states: torch.Tensor, 
-        hash_ids: torch.Tensor, 
-        token_mask: torch.Tensor | None = None, 
+        self,
+        hidden_states: torch.Tensor,
+        hash_ids: torch.Tensor,
+        token_mask: torch.Tensor | None = None,
         gate_input: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        
-
         if getattr(self, "global_rotation", None) is None and gate_input is None:
             return super().forward(hidden_states, hash_ids, token_mask)
 
         emb = self.embed_tokens(hash_ids)
         wkv_out = self.wkv(emb.flatten(-2))
         kv = wkv_out[0] if isinstance(wkv_out, tuple) else wkv_out
-        
+
         if kv.dtype not in (torch.bfloat16, torch.float32):
             kv = kv.to(torch.bfloat16)
         kv = kv.contiguous()
@@ -689,8 +691,8 @@ class Engram(BaseEngram):
             self.clamp_value,
             gate_input=gate_input,
         )
-        
+
         if token_mask is not None:
             out = torch.where(token_mask.view(-1, 1, 1), out, hidden_states)
-            
+
         return out

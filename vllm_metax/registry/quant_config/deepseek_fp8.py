@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 
-from vllm.config.quantization import QuantSpec
 from vllm.model_executor.layers.fused_moe import (
     RoutedExperts,
     UnquantizedFusedMoEMethod,
@@ -12,8 +11,6 @@ from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMetho
 from vllm_metax.registry.quant_config.mxfp4 import Mxfp4MoEMethod
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     is_layer_skipped,
-    kMxfp8Dynamic,
-    kMxfp8Static,
 )
 
 from vllm_metax.registry.quant_config.fp8 import MacaFp8Config

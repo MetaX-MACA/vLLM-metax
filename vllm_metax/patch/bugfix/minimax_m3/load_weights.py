@@ -42,7 +42,11 @@ _MODEL_MODULE = "vllm.models.minimax_m3.nvidia.model"
 
 def _is_kv_runtime_scale(name):
     return ".attn." in name and name.rsplit(".", 1)[-1] in {
-        "q_scale", "k_scale", "v_scale", "q_zero_point", "k_zero_point",
+        "q_scale",
+        "k_scale",
+        "v_scale",
+        "q_zero_point",
+        "k_zero_point",
         "v_zero_point",
     }
 
@@ -76,7 +80,7 @@ class _HybridLoadSession:
             shards = _fused_shards(module_name, modules.get(module_name))
             if shards is None or id(param) in self.fused:
                 continue
-            seen = set()
+            seen: set[int | str] = set()
             self.fused[id(param)] = (name, shards, seen)
             had_loader = hasattr(param, "weight_loader")
             original = getattr(param, "weight_loader", default_weight_loader)
@@ -88,9 +92,12 @@ class _HybridLoadSession:
         def record(param, tensor, *args, **kwargs):
             result = original(param, tensor, *args, **kwargs)
             if result is not False:
-                shard = args[0] if args else kwargs.get(
-                    "loaded_shard_id", kwargs.get(
-                        "shard_id", getattr(tensor, "shard_id", None)
+                shard = (
+                    args[0]
+                    if args
+                    else kwargs.get(
+                        "loaded_shard_id",
+                        kwargs.get("shard_id", getattr(tensor, "shard_id", None)),
                     )
                 )
                 if shard is None:
@@ -98,11 +105,12 @@ class _HybridLoadSession:
                 else:
                     seen.update(shard if isinstance(shard, tuple) else (shard,))
             return result
+
         return record
 
     def finish(self, loaded):
         loaded = set(loaded)
-        exempt_ids = set()
+        exempt_ids: set[int] = set()
         for model, state in self.backbones.items():
             prefix = self.module_names[id(model)]
             loaded.update(
@@ -110,7 +118,8 @@ class _HybridLoadSession:
                 for name in _finish_hybrid_weights(state)
             )
             exempt_ids.update(
-                id(state.params[name]) for name, slots in state.expected.items()
+                id(state.params[name])
+                for name, slots in state.expected.items()
                 if not slots  # An EP rank can own zero expert rows.
             )
         loaded_ids = {
@@ -118,12 +127,14 @@ class _HybridLoadSession:
         }
         covered_ids = loaded_ids | exempt_ids
         missing = [
-            name for name, param in self.params.items()
+            name
+            for name, param in self.params.items()
             if id(param) not in covered_ids and not _is_kv_runtime_scale(name)
         ]
         missing_shards = [
             f"{name}: {sorted(expected - seen, key=repr)}"
-            for name, expected, seen in self.fused.values() if expected - seen
+            for name, expected, seen in self.fused.values()
+            if expected - seen
         ]
         if missing or missing_shards:
             raise ValueError(
@@ -161,7 +172,7 @@ def _load_top_level_weights(model, weights, original):
 
 @patch(_MODEL_MODULE, "MiniMaxM3SparseForCausalLM.load_weights")
 def load_causal_weights(self, weights):
-    original = load_causal_weights.__vllm_metax_patch__[
+    original = load_causal_weights.__vllm_metax_patch__[  # type: ignore[attr-defined]
         f"{_MODEL_MODULE}.MiniMaxM3SparseForCausalLM.load_weights"
     ]
     return _load_top_level_weights(self, weights, original)
@@ -169,7 +180,7 @@ def load_causal_weights(self, weights):
 
 @patch(_MODEL_MODULE, "MiniMaxM3SparseForConditionalGeneration.load_weights")
 def load_conditional_weights(self, weights):
-    original = load_conditional_weights.__vllm_metax_patch__[
+    original = load_conditional_weights.__vllm_metax_patch__[  # type: ignore[attr-defined]
         f"{_MODEL_MODULE}.MiniMaxM3SparseForConditionalGeneration.load_weights"
     ]
     return _load_top_level_weights(self, weights, original)
@@ -200,7 +211,7 @@ def _new_hybrid_state(model, expert_mapping):
     # A slot is (physical expert id, logical projection shard). TP slicing stays
     # in the upstream loader; every TP rank still needs each checkpoint shard.
     expected: dict[str, set[tuple[int | None, int | str | None]]] = {}
-    expert_modules = {}
+    expert_modules: dict[str, RoutedExperts] = {}
     input_defaults: dict[str, float] = {}
     expert_ids = sorted({entry[2] for entry in expert_mapping})
     for name, module in modules.items():
@@ -211,7 +222,9 @@ def _new_hybrid_state(model, expert_mapping):
         expert_modules[name] = module
         for projection in ("w13", "w2"):
             for suffix in (
-                "weight_packed", "weight_scale", "weight_global_scale",
+                "weight_packed",
+                "weight_scale",
+                "weight_global_scale",
                 "input_global_scale",
             ):
                 target = f"{name}.{projection}_{suffix}"
@@ -220,20 +233,23 @@ def _new_hybrid_state(model, expert_mapping):
 
     for name, param in params.items():
         module_name, _, leaf = name.rpartition(".")
-        module = modules.get(module_name)
-        if module_name in expert_modules:
+        expert_module = expert_modules.get(module_name)
+        if expert_module is not None:
             local_ids = [
-                expert_id for expert_id in expert_ids
-                if module._map_global_expert_id_to_local_expert_id(expert_id) != -1
+                expert_id
+                for expert_id in expert_ids
+                if expert_module._map_global_expert_id_to_local_expert_id(expert_id)
+                != -1
             ]
             local_rows = {
-                module._map_global_expert_id_to_local_expert_id(expert_id)
+                expert_module._map_global_expert_id_to_local_expert_id(expert_id)
                 for expert_id in local_ids
             }
             if local_rows != set(range(param.shape[0])):
                 raise ValueError(
                     f"MiniMax-M3 hybrid expert mapping does not cover {name}"
                 )
+            shards: tuple[str, ...]
             if leaf.startswith("w13_"):
                 shards = ("w1", "w3")
             elif leaf.startswith("w2_"):
@@ -257,8 +273,11 @@ def _new_hybrid_state(model, expert_mapping):
             expected[name] = {(None, None)}
 
     return SimpleNamespace(
-        params=params, expected=expected, expert_modules=expert_modules,
-        input_defaults=input_defaults, seen={name: set() for name in expected},
+        params=params,
+        expected=expected,
+        expert_modules=expert_modules,
+        input_defaults=input_defaults,
+        seen={name: set() for name in expected},
         loaded=set(),
     )
 
@@ -285,20 +304,27 @@ def _load_hybrid_weights(model, weights, stacked_mapping, expert_mapping) -> set
         if "weight_scale_inv" in name:
             candidates = [name]
             candidates.extend(
-                name.replace(src, dst)
-                for dst, src, _ in stacked_mapping if src in name
+                name.replace(src, dst) for dst, src, _ in stacked_mapping if src in name
             )
             candidates.extend(
                 name.replace(src, dst)
-                for dst, src, _, _ in expert_mapping if src in name
+                for dst, src, _, _ in expert_mapping
+                if src in name
             )
             if not any(candidate in params for candidate in candidates):
                 name = name.replace("weight_scale_inv", "weight_scale")
 
-        if name.endswith((
-            ".kv_scale", ".q_scale", ".k_scale", ".v_scale",
-            ".q_zero_point", ".k_zero_point", ".v_zero_point",
-        )):
+        if name.endswith(
+            (
+                ".kv_scale",
+                ".q_scale",
+                ".k_scale",
+                ".v_scale",
+                ".q_zero_point",
+                ".k_zero_point",
+                ".v_zero_point",
+            )
+        ):
             remapped = maybe_remap_kv_scale_name(name, params)
             if remapped is None:
                 unmapped.add(source_name)
@@ -318,7 +344,11 @@ def _load_hybrid_weights(model, weights, stacked_mapping, expert_mapping) -> set
                 continue
             param = params[target]
             success = param.weight_loader(
-                param, tensor, target, shard_id=shard, expert_id=expert_id,
+                param,
+                tensor,
+                target,
+                shard_id=shard,
+                expert_id=expert_id,
                 return_success=True,
             )
             owner = expert_modules.get(target.rpartition(".")[0])
@@ -387,7 +417,8 @@ def _finish_hybrid_weights(state):
     expected, seen, loaded = state.expected, state.seen, state.loaded
     input_defaults = state.input_defaults
     defaulted = {
-        name: expected[name] - seen[name] for name in input_defaults
+        name: expected[name] - seen[name]
+        for name in input_defaults
         if expected[name] - seen[name]
     }
     if defaulted:
@@ -398,13 +429,16 @@ def _finish_hybrid_weights(state):
         logger.warning(
             "MiniMax-M3 hybrid uses demo input_global_scale defaults for %d "
             "targets / %d local slots: %s",
-            len(defaulted), sum(map(len, defaulted.values())), examples,
+            len(defaulted),
+            sum(map(len, defaulted.values())),
+            examples,
         )
         # These targets are initialized, not checkpoint-covered. Keep `seen`
         # unchanged so the warning never hides partial checkpoint coverage.
         loaded.update(defaulted)
     missing = {
-        name: slots - seen[name] for name, slots in expected.items()
+        name: slots - seen[name]
+        for name, slots in expected.items()
         if name not in input_defaults and slots - seen[name]
     }
     if missing:

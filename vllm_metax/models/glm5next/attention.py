@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from typing import Any
@@ -29,7 +30,7 @@ from vllm.model_executor.layers.quantization.base_config import QuantizationConf
 from vllm.model_executor.layers.rotary_embedding import RotaryEmbedding, get_rope
 from vllm.model_executor.layers.sparse_attn_indexer_kpool import SparseAttnIndexerKpool
 
-#metax modification
+# metax modification
 from vllm_metax.models.deepseek_v2 import (
     DeepSeekV2FusedQkvAProjLinear,
     DeepseekV32IndexerCache,
@@ -40,7 +41,7 @@ from vllm.models.glm5next.nvidia.attention import (
     _fused_indexer_k_norm,
     _fused_indexer_weight_scale,
     _pad_indexer_heads,
-    Glm5NextMLAAttention, 
+    Glm5NextMLAAttention,
 )
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (
     CompressedTensorsConfig,
@@ -146,7 +147,9 @@ class Glm5NextTailCache(DeepseekV32IndexerCache):
     def get_attn_backend(self):
         # metax modification
         from vllm_metax.v1.attention.backends.mla.indexer import MacaKpoolTailBackend
+
         return MacaKpoolTailBackend
+
 
 def _fwht128_bf16(x: torch.Tensor) -> torch.Tensor:
     """Apply the normalized Hadamard-128 transform and materialize BF16.
@@ -168,6 +171,7 @@ def _fwht128_bf16(x: torch.Tensor) -> torch.Tensor:
         y = torch.stack((a + b, a - b), dim=2).reshape(-1, 128)
         stride *= 2
     return (y * (128**-0.5)).to(torch.bfloat16).reshape(original_shape)
+
 
 class Indexer(nn.Module):
     def __init__(
@@ -243,7 +247,7 @@ class Indexer(nn.Module):
             raise ValueError(
                 "GLM-5.3 indexer_kv_dtype='fp8' was requested, but this MetaX "
                 "device/runtime does not support FP8. Use "
-                "--attention-config '{\"indexer_kv_dtype\":\"bf16\"}'."
+                '--attention-config \'{"indexer_kv_dtype":"bf16"}\'.'
             )
         logger.info_once(
             "GLM-5.3 kpool indexer uses %s query/cache/logits on MetaX.",
@@ -265,9 +269,7 @@ class Indexer(nn.Module):
         # FP8/INT8 store 128 value bytes plus one FP32 scale per cache entry.
         # BF16 stores the 128-dimensional vector directly with no scale payload.
         cache_dtype = (
-            torch.uint8
-            if self.indexer_kv_dtype in ("fp8", "int8")
-            else torch.bfloat16
+            torch.uint8 if self.indexer_kv_dtype in ("fp8", "int8") else torch.bfloat16
         )
         cache_head_dim = (
             self.head_dim + self.head_dim // self.quant_block_size * 4
@@ -295,11 +297,13 @@ class Indexer(nn.Module):
         )
         self.max_model_len = vllm_config.model_config.max_model_len
         self.prefix = prefix
-        from vllm_metax.v1.attention.backends.mla.indexer import get_max_prefill_buffer_size
+        from vllm_metax.v1.attention.backends.mla.indexer import (
+            get_max_prefill_buffer_size,
+        )
 
         self.max_total_seq_len = get_max_prefill_buffer_size(vllm_config)
-        
-        self.indexer_op = SparseAttnIndexerKpool( # forward_oot
+
+        self.indexer_op = SparseAttnIndexerKpool(  # forward_oot
             self.k_cache,
             self.quant_block_size,
             self.scale_fmt,
@@ -398,7 +402,6 @@ class Indexer(nn.Module):
         )
 
 
-
 def _is_dynamic_channelwise_int8_w8a8(quant_config: Any) -> bool:
     """Return whether a compressed-tensors config is the GLM W8A8 format.
 
@@ -429,6 +432,7 @@ def _is_dynamic_channelwise_int8_w8a8(quant_config: Any) -> bool:
         and activation.dynamic
     )
 
+
 class MacaGlm5NextMLAAttention(Glm5NextMLAAttention):
     def __init__(
         self,
@@ -449,10 +453,9 @@ class MacaGlm5NextMLAAttention(Glm5NextMLAAttention):
         input_size: int | None = None,
         skip_rope: bool | None = False,
     ) -> None:
-        
         super(Glm5NextMLAAttention, self).__init__()
 
-        #-------------metax modification
+        # -------------metax modification
         if quant_config is None and _is_dynamic_channelwise_int8_w8a8(
             vllm_config.quant_config
         ):
@@ -460,7 +463,7 @@ class MacaGlm5NextMLAAttention(Glm5NextMLAAttention):
             logger.info_once(
                 "Enabling compressed-tensors W8A8 for GLM-5.3 MLA projections."
             )
-        #-------------metax modification
+        # -------------metax modification
 
         self.hidden_size = hidden_size
         self.qk_nope_head_dim = qk_nope_head_dim
@@ -622,5 +625,3 @@ class MacaGlm5NextMLAAttention(Glm5NextMLAAttention):
             skip_topk=False,
             fuse_qkv_rmsnorm=True,
         )
-        
-

@@ -50,8 +50,7 @@ def resolve_worker_cls(additional_config: Any, enforce_eager: bool | None) -> st
             "relies on."
         )
     logger.info(
-        "msprobe dump requested; installing MacaWorker "
-        "(enforce_eager=%s)",
+        "msprobe dump requested; installing MacaWorker (enforce_eager=%s)",
         enforce_eager,
     )
     return "vllm_metax.v1.worker.gpu_worker.MacaWorker"

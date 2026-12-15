@@ -11,6 +11,7 @@
 """Model-independent hooks for unified source-packed (W4A8 and W8A8) MoE paths."""
 
 import importlib
+from contextlib import suppress
 from functools import wraps
 
 import torch
@@ -42,15 +43,13 @@ if not masked_int8_moe.enabled():
 # ---------------------------------------------------------------------------
 
 
-try:
+with suppress(Exception):
     direct_register_custom_op(
         op_name="metax_w4a8_source_pack",
         op_func=pack_hidden,
         mutates_args=[],
         fake_impl=pack_hidden_fake,
     )
-except Exception:
-    pass
 
 # Decoder layer classes to scan for W8A8 norm pairing, as ``module:Class``.
 DECODER_LAYERS = (

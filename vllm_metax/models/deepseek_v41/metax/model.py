@@ -358,7 +358,7 @@ class DeepseekV4DecoderLayer(nn.Module):
                 previous_post,
                 engram_hashes[:, self.engram.layer_hash_index],
                 engram_mask,
-                gate_input = gate_input
+                gate_input=gate_input,
             )
             post_mix, res_mix, x, attn_pre = mhc_pre_delayed_tilelang(
                 residual,
