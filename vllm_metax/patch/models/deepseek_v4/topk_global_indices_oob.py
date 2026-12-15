@@ -74,7 +74,8 @@ def kernel(
     TRITON_BLOCK_SIZE: tl.constexpr,
 ):
     token_idx = tl.program_id(0)
-    is_valid_token = tl.load(is_valid_token_ptr + token_idx)
+    # Keep gather and scatter masks boolean for callers passing int32 flags.
+    is_valid_token = tl.load(is_valid_token_ptr + token_idx) != 0
     req_idx = tl.load(token_to_req_indices_ptr + token_idx)
     # /-------------------- MetaX Modification --------------------\
     req_idx_valid = (req_idx >= 0) & (req_idx < block_table_rows)
