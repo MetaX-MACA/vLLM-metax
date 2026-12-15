@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
@@ -33,7 +34,10 @@ from vllm.v1.attention.backend import (
     CommonAttentionMetadata,
     MultipleOf,
 )
-from vllm.v1.attention.backends.mla.index_group import HiSparseMLAIndexGroup
+from vllm.v1.attention.backends.mla.index_group import (
+    HiSparseMLAIndexGroup,
+    SparseMLAIndexGroup,
+)
 from vllm.v1.attention.backends.mla.sparse_utils import (
     flat_kv_row_view,
     request_row_bounds,
@@ -709,26 +713,69 @@ class FlashMLASparseMetadataBuilder(
         active_num_decodes = 0
         decode_seq_lens = None
         if num_decode_tokens > 0:
-            query_lens = torch.diff(
-                common_attn_metadata.query_start_loc_cpu[: num_decodes + 1]
+            # Uniform, unpadded decode rows are already a contiguous prefix.
+            # Avoid a CPU row-index upload and GPU gather in this common case;
+            # retain the generic mapping for variable/padded decode batches.
+            query_starts_np = common_attn_metadata.query_start_loc_cpu[
+                : num_decodes + 1
+            ].numpy()
+            uniform_query_len = (
+                int(query_starts_np[1] - query_starts_np[0])
+                if num_decodes > 0 and query_starts_np.size == num_decodes + 1
+                else 0
             )
-            active_reqs = torch.nonzero(query_lens > 0).flatten()
-            active_lens = query_lens[active_reqs]
-            assert int(active_lens.sum()) == num_decode_tokens
-            uniform = bool(torch.all(active_lens == active_lens[0]))
-            decode_query_len = int(active_lens[0]) if uniform else 1
-            active_num_decodes = num_decode_tokens // decode_query_len
-            # These lengths are informational for sparse decode (the kernel
-            # uses top-k slots), but keep them aligned with the flattened rows.
-            row_reqs = (
-                active_reqs
-                if uniform
-                else torch.repeat_interleave(active_reqs, active_lens)
+            uniform_unpadded = (
+                uniform_query_len > 0
+                and uniform_query_len * num_decodes == num_decode_tokens
+                and bool(np.all(np.diff(query_starts_np) == uniform_query_len))
             )
-            decode_seq_lens = common_attn_metadata.seq_lens.index_select(
-                0, row_reqs.to(device=self.device, non_blocking=True)
-            )
-
+            if uniform_unpadded:
+                decode_query_len = uniform_query_len
+                active_num_decodes = num_decodes
+                decode_seq_lens = common_attn_metadata.seq_lens[:num_decodes]
+            else:
+                query_lens = torch.diff(
+                    common_attn_metadata.query_start_loc_cpu[: num_decodes + 1]
+                )
+                active_reqs = torch.nonzero(query_lens > 0).flatten()
+                active_lens = query_lens[active_reqs]
+                num_active_tokens = int(active_lens.sum())
+                num_padding_tokens = num_decode_tokens - num_active_tokens
+                assert num_padding_tokens >= 0, (
+                    f"BF16 decode has {num_active_tokens} query tokens but "
+                    f"metadata only describes {num_decode_tokens} tokens"
+                )
+                # FULL graphs include padding tokens in num_decode_tokens, while
+                # zero-length padding requests contribute no CPU query tokens.
+                assert num_padding_tokens == 0 or num_prefills == 0, (
+                    "BF16 decode padding is only supported for pure decode batches"
+                )
+                uniform = active_lens.numel() > 0 and bool(
+                    torch.all(active_lens == active_lens[0])
+                )
+                decode_query_len = int(active_lens[0]) if uniform else 1
+                assert num_decode_tokens % decode_query_len == 0, (
+                    "BF16 padded decode tokens must align with the uniform query length"
+                )
+                active_num_decodes = num_decode_tokens // decode_query_len
+                # These lengths are informational for sparse decode (the kernel
+                # uses top-k slots), but keep them aligned with the flattened rows.
+                row_reqs = (
+                    active_reqs
+                    if uniform
+                    else torch.repeat_interleave(active_reqs, active_lens)
+                )
+                decode_seq_lens = common_attn_metadata.seq_lens.index_select(
+                    0, row_reqs.to(device=self.device, non_blocking=True)
+                )
+                num_padding_rows = active_num_decodes - row_reqs.numel()
+                if num_padding_rows:
+                    decode_seq_lens = torch.cat(
+                        (
+                            decode_seq_lens,
+                            decode_seq_lens.new_zeros(num_padding_rows),
+                        )
+                    )
         BF16Meta = FlashMLASparseBF16Metadata.BF16SeparatePrefillDecode
         bf16_metadata = BF16Meta(
             num_decodes=active_num_decodes,
@@ -913,6 +960,10 @@ class FlashMLASparseImpl(
             topk_indices_buffer=topk_indices_buffer,
             **mla_args,
         )
+        # Read once before graph capture; unset/0 retains upstream behavior.
+        self._sparse_mla_index_group_use_main_stream = (
+            os.getenv("VLLM_METAX_SPARSE_MLA_INDEX_GROUP_USE_MAIN_STREAM", "1") == "1"
+        )
         self.softmax_scale = scale
         # Prefill BF16 kernel requires 64 on Hopper, 128 on Blackwell
         self.prefill_padding = (
@@ -926,12 +977,18 @@ class FlashMLASparseImpl(
         vllm_config = get_current_vllm_config()
         max_tokens = vllm_config.scheduler_config.max_num_batched_tokens
         q_concat_heads = num_heads
-        if not is_quantized_kv_cache(kv_cache_dtype):
+
+        if (
+            not is_quantized_kv_cache(kv_cache_dtype)
+            and vllm_config.parallel_config.prefill_context_parallel_size == 1
+            and vllm_config.parallel_config.decode_context_parallel_size == 1
+        ):
             q_concat_heads = (
                 (num_heads + self.prefill_padding - 1)
                 // self.prefill_padding
                 * self.prefill_padding
             )
+
         q_concat_shape = (max_tokens, q_concat_heads, head_size)
         if is_quantized_kv_cache(kv_cache_dtype):
             assert kv_cache_dtype in QUANTIZED_DS_MLA_CACHE_FORMATS, (
@@ -1095,6 +1152,67 @@ class FlashMLASparseImpl(
                 result.masked_fill_((counts == 0)[:, None, None], 0)
                 out[tokens] = result
         return out, lse
+
+    def _convert_logical_to_physical_topk(
+        self,
+        logical_topk_indices: torch.Tensor,
+        attn_metadata: FlashMLASparseMetadata | FlashMLASparseBF16Metadata,
+        *,
+        block_stride_rows: int | None,
+        return_valid_counts: bool,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        if not self._sparse_mla_index_group_use_main_stream:
+            return super()._convert_logical_to_physical_topk(
+                logical_topk_indices,
+                attn_metadata,
+                block_stride_rows=block_stride_rows,
+                return_valid_counts=return_valid_counts,
+            )
+
+        group = self.index_group
+        if not (
+            type(group) is SparseMLAIndexGroup
+            and type(attn_metadata) is FlashMLASparseBF16Metadata
+            and attn_metadata.num_prefills == 0
+        ):
+            return super()._convert_logical_to_physical_topk(
+                logical_topk_indices,
+                attn_metadata,
+                block_stride_rows=block_stride_rows,
+                return_valid_counts=return_valid_counts,
+            )
+
+        # Preserve the upstream consumer's DCP contract.
+        assert self.dcp_world_size == 1
+        num_tokens = logical_topk_indices.shape[0]
+        if num_tokens > group.physical_topk_indices.shape[0]:
+            return super()._convert_logical_to_physical_topk(
+                logical_topk_indices,
+                attn_metadata,
+                block_stride_rows=block_stride_rows,
+                return_valid_counts=return_valid_counts,
+            )
+
+        physical_topk_indices = group.physical_topk_indices[:num_tokens]
+        valid_topk_counts = group.valid_topk_counts[:num_tokens]
+        # Keep one conversion per index group and its persistent output buffers.
+        # In BF16 pure decode the producer and consumer use the current stream;
+        # other metadata types and HiSparse retain upstream stream/event logic.
+        if self.index_group_index == 0:
+            triton_convert_req_index_to_global_index(
+                attn_metadata.req_id_per_token[:num_tokens],
+                attn_metadata.block_table,
+                logical_topk_indices,
+                BLOCK_SIZE=attn_metadata.block_size,
+                BLOCK_STRIDE_ROWS=block_stride_rows,
+                NUM_TOPK_TOKENS=logical_topk_indices.shape[1],
+                return_valid_counts=return_valid_counts,
+                out=physical_topk_indices,
+                valid_counts_out=(valid_topk_counts if return_valid_counts else None),
+            )
+        if return_valid_counts:
+            return physical_topk_indices, valid_topk_counts
+        return physical_topk_indices
 
     # Mixed batch for bf16
     def _forward_bf16_kv(
@@ -1813,7 +1931,17 @@ class FlashMLASparseImpl(
         if isinstance(q, tuple):
             ql_nope, q_pe = q
             q = self.q_concat_buffer[: ql_nope.shape[0]]
-            ops.concat_mla_q(ql_nope, q_pe, q)
+
+            if self.qk_rope_head_dim == 0:
+                # Copy only the real heads into the head-padded workspace.
+                q[:, : ql_nope.shape[1], :].copy_(ql_nope)
+            else:
+                ops.concat_mla_q(ql_nope, q_pe, q)
+
+            # The shared workspace may contain data from previous uses.
+            # Initialize padded heads for both copy and concat paths.
+            if q.shape[1] > ql_nope.shape[1]:
+                q[:, ql_nope.shape[1] :, :].zero_()
         else:
             actual_num_heads = q.shape[1]
 

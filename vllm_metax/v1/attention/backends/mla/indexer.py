@@ -48,6 +48,7 @@ from vllm.v1.kv_cache_interface import (
     KVCacheSpec,
     MLAAttentionSpec,
 )
+import vllm_metax.envs as mx_envs
 
 logger = init_logger(__name__)
 
@@ -72,6 +73,27 @@ def dsa_indexer_uses_fp4(vllm_config: VllmConfig) -> bool:
             "earlier architectures are not supported."
         )
     return use_fp4
+
+
+def dsa_dsv41_indexer_use(vllm_config: VllmConfig) -> tuple[bool, bool]:
+    """Return the MXFP4 and INT8 cache flags for the DeepSeek sparse indexer."""
+    kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype(
+        "fp8" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "int8"
+    )
+    if kv_dtype not in DSA_INDEXER_KV_DTYPES:
+        raise ValueError(
+            f"indexer_kv_dtype={kv_dtype!r} is not supported by the DeepSeek "
+            f"sparse indexer (expected one of {DSA_INDEXER_KV_DTYPES})."
+        )
+    use_fp4 = kv_dtype == "mxfp4"
+    use_int8 = kv_dtype == "int8"
+    if use_fp4 and not current_platform.is_device_capability_family(100):
+        raise ValueError(
+            "indexer_kv_dtype='mxfp4' requires Blackwell datacenter GPUs "
+            "(sm_10x, e.g. B200/GB200); sm_120 (consumer Blackwell) and "
+            "earlier architectures are not supported."
+        )
+    return use_fp4, use_int8
 
 
 class PrepareUniformDecodeKernel(
@@ -213,7 +235,7 @@ class MacaDeepseekV32IndexerBackend(AttentionBackend):
         return DeepseekV32IndexerMetadataBuilder
 
 
-class KpoolTailBackend(MacaDeepseekV32IndexerBackend):
+class MacaKpoolTailBackend(MacaDeepseekV32IndexerBackend):
     """Storage-only backend for the GLM-5.3-Flash kpool tail cache."""
 
     @classmethod
@@ -261,7 +283,7 @@ class MacaDeepseekV41IndexerBackend(MacaDeepseekV4IndexerBackend):
 
     @staticmethod
     def get_supported_kernel_block_sizes() -> list[int | MultipleOf]:
-        return [64 if current_platform.is_device_capability_family(90) else 128]
+        return [64]
 
 
 @dataclass(frozen=True)
@@ -873,7 +895,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         # Align with deepgemm+metax
         num_blocks = get_num_blocks_paged_mqa_logits_metadata(self.num_sms)
         self.scheduler_metadata_buffer = torch.empty(
-            (num_blocks + 1, 2), dtype=torch.int32, device=self.device
+            (max(num_blocks + 1, 4096), 2), dtype=torch.int32, device=self.device
         )
 
         # KV compression. Default to 1 for no compression.
@@ -1498,6 +1520,12 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                     self.num_sms,
                     indices=decode_indices,
                 )
+                if metadata.shape[0] > self.scheduler_metadata_buffer.shape[0]:
+                    self.scheduler_metadata_buffer = torch.empty(
+                        (metadata.shape[0] + 512, 2),
+                        dtype=torch.int32,
+                        device=self.device,
+                    )
                 schedule_metadata = self.scheduler_metadata_buffer[: metadata.shape[0]]
                 schedule_metadata[:] = metadata
 

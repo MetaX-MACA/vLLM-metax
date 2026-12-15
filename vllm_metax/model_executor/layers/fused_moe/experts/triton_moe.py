@@ -218,11 +218,12 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
         # SWIGLUSTEP limit (defaults to 7.0). Keep this local workaround until
         # upstream forwards activation_config.clamp_limit to the Triton kernel.
         if activation == MoEActivation.SWIGLUSTEP:
-            from vllm.model_executor.layers.activation import swiglustep_and_mul_triton
+            from vllm_metax._custom_ops import swiglustep_and_mul
 
-            limit = self.activation_config.clamp_limit
-            assert limit is not None, "SWIGLUSTEP requires swiglu_limit"
-            swiglustep_and_mul_triton(output, input, limit=limit)
+            limit = activation_config.clamp_limit
+            if limit is None:
+                limit = 7.0
+            swiglustep_and_mul(output, input, float(limit))
             return
 
         super().activation(
@@ -387,7 +388,9 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             )
 
         # Ensure correctness when SPLIT_K>1 (atomic_add path).
-        if staged_configs[0].get("SPLIT_K", 1) > 1:
+        if staged_configs[0].get("SPLIT_K", 1) > 1 or (
+            expert_map is not None and self.quant_config.use_int4_w4a8
+        ):
             intermediate_cache1.zero_()
 
         sorted_token_ids, expert_ids, num_tokens_post_padded = (
@@ -405,6 +408,8 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                 use_int8_w8a8=self.quant_config.use_int8_w8a8,
                 use_int4_w4a8=self.quant_config.use_int4_w4a8,
                 block_shape=self.block_shape,
+                # W4A8 MCTLASS has no invalid-expert filter; omit remote experts.
+                ignore_invalid_experts=self.quant_config.use_int4_w4a8,
             )
         )
 
@@ -562,6 +567,27 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                 group_size=128,
                 quant_dtype=current_platform.fp8_dtype(),
             )
+        elif (
+            activation == MoEActivation.SWIGLUSTEP
+            and self.quant_config.use_fp8_w8a8
+            and self.block_shape == [128, 128]
+            and lora_context is None
+            and not is_deep_gemm_e8m0_used()
+        ):
+            from vllm_metax._custom_ops import (
+                swiglu_step_and_mul_per_block_quant,
+            )
+
+            limit = self.activation_config.clamp_limit
+            if limit is None:
+                limit = 7.0
+
+            qintermediate_cache2, a2q_scale = swiglu_step_and_mul_per_block_quant(
+                intermediate_cache1.view(-1, N),
+                group_size=128,
+                quant_dtype=current_platform.fp8_dtype(),
+                clamp_limit=float(limit),
+            )
         else:
             self.activation(
                 activation, intermediate_cache2, intermediate_cache1.view(-1, N)
@@ -592,6 +618,8 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                     use_int8_w8a8=self.quant_config.use_int8_w8a8,
                     use_int4_w4a8=self.quant_config.use_int4_w4a8,
                     block_shape=self.block_shape,
+                    # W4A8 MCTLASS has no invalid-expert filter; omit remote experts.
+                    ignore_invalid_experts=self.quant_config.use_int4_w4a8,
                 )
             )
 
@@ -760,7 +788,7 @@ class TritonWNA16Experts(TritonExperts):
         apply_router_weight_on_input: bool,
     ):
         # Check constraints.
-        if self.quant_config.use_int4_w4a16:
+        if self.quant_config.use_int4_w4a16 or self.quant_config.use_mxfp4_w4a16:
             assert hidden_states.size(-1) // 2 == w1.size(2), (
                 f"Hidden size mismatch {hidden_states.size(-1) // 2} == {w1.size(2)}"
             )

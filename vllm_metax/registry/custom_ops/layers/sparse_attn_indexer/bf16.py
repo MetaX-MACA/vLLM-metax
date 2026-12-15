@@ -173,8 +173,6 @@ def sparse_attn_indexer_bf16(
             num_decode_tokens,
             use_pcp,
         )
-        # scale_fmt can be None, but the function expects str
-        assert scale_fmt is not None
         assert not use_fp4_cache, "Unfused FP4 Insert is not supported yet"
         mx_ops.indexer_k_quant_and_cache(
             k_bf16,

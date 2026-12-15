@@ -17,6 +17,7 @@ import torch
 import vllm.envs as envs
 from vllm.utils.import_utils import has_deep_gemm
 from vllm.utils.deep_gemm import _import_deep_gemm, is_deep_gemm_supported, logger
+import vllm_metax.envs as mx_envs
 
 
 class DeepGemmQuantScaleFMT(Enum):
@@ -314,7 +315,7 @@ def int8_mqa_logits(
         cu_seqlen_ks,
         cu_seqlen_ke,
         clean_logits,
-        backend="tilelang",
+        backend="triton" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "tilelang",
     )
 
 
@@ -578,7 +579,7 @@ def tf32_hc_prenorm_gemm(
         out,
         sqrsum,
         num_split,
-        backend="mctlassEx",
+        backend="torch" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "mctlassEx",
     )
 
 

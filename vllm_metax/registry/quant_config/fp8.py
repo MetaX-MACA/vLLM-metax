@@ -80,6 +80,16 @@ class MacaFp8Config(Fp8Config):
                 match_mode=self.ignored_layers_match_mode,
             ):
                 return UnquantizedFusedMoEMethod(layer.moe_config)
+            # MM31_MXFP4: explicit MiniMax text_config.expert_dtype dispatch;
+            # linears/shared experts and other model architectures stay unchanged.
+            from vllm_metax.registry.quant_config.minimax_m3_mxfp4 import (
+                minimax_m3_expert_dtype,
+                MiniMaxM3Mxfp4MoEMethod,
+            )
+
+            if minimax_m3_expert_dtype() == "fp4":
+                return MiniMaxM3Mxfp4MoEMethod(layer.moe_config)
+            # MM31_MXFP4: end expert-dtype dispatch.
             if self.store_dtype == "mxfp4":
                 from vllm.model_executor.layers.quantization.mxfp4 import (
                     Mxfp4MoEMethod,

@@ -9,6 +9,7 @@ from vllm.model_executor.layers.quantization.mxfp4 import (
 from vllm.model_executor.layers.fused_moe import (
     FusedMoEConfig,
     FusedMoEMethodBase,
+    FusedMoEParallelConfig,
     RoutedExperts,
 )
 from vllm.model_executor.layers.quantization import register_quantization_config
@@ -18,10 +19,12 @@ from vllm.model_executor.layers.fused_moe import modular_kernel as mk
 from vllm.model_executor.layers.fused_moe.oracle.mxfp4 import (
     Mxfp4MoeBackend,
     TRITON_BACKENDS,
+    make_mxfp4_moe_kernel,
 )
 from vllm_metax.model_executor.layers.fused_moe.oracle.mxfp4 import (
     backend_to_kernel_cls,
     convert_weight_to_mxfp4_moe_kernel_format,
+    mxfp4_round_up_hidden_size_and_intermediate_size,
 )
 from vllm.model_executor.utils import replace_parameter
 
@@ -52,6 +55,26 @@ class Mxfp4MoEMethod(_vllm_Mxfp4MoEMethod):
         # Used for triton kernel precision configs
         self.w13_precision_config = None
         self.w2_precision_config = None
+
+    def maybe_roundup_sizes(
+        self,
+        hidden_size: int,
+        intermediate_size_per_partition: int,
+        act_dtype: torch.dtype,
+        moe_parallel_config: FusedMoEParallelConfig,
+    ) -> tuple[int, int]:
+        hidden_size, intermediate_size_per_partition = super().maybe_roundup_sizes(
+            hidden_size=hidden_size,
+            intermediate_size_per_partition=intermediate_size_per_partition,
+            act_dtype=act_dtype,
+            moe_parallel_config=moe_parallel_config,
+        )
+        return mxfp4_round_up_hidden_size_and_intermediate_size(
+            self.mxfp4_backend,
+            hidden_size,
+            intermediate_size_per_partition,
+            activation=self.moe.activation,
+        )
 
     def _setup_kernel(
         self,
@@ -129,16 +152,28 @@ class Mxfp4MoEMethod(_vllm_Mxfp4MoEMethod):
         # that don't support .detach(). Manually assign parameters.
 
         uses_triton_weight_format = self.mxfp4_backend in TRITON_BACKENDS
-        assert uses_triton_weight_format, "Expected TRITON backend for MXFP4"
-
-        layer.w13_weight = w13
-        layer.w2_weight = w2
-        self.w13_precision_config = w13_scale
-        self.w2_precision_config = w2_scale
+        if not uses_triton_weight_format:
+            raise AssertionError("Expected a Triton MXFP4 weight format")
+        else:
+            layer.w13_weight = w13
+            layer.w2_weight = w2
+            self.w13_precision_config = w13_scale
+            self.w2_precision_config = w2_scale
 
         if w13_bias is not None and w2_bias is not None:
             replace_parameter(layer, "w13_bias", w13_bias)
             replace_parameter(layer, "w2_bias", w2_bias)
 
         # Build quant config
-        self._build_moe_kernel(layer)
+        self.moe_quant_config = self.get_fused_moe_quant_config(layer)
+
+        # Build kernel (modular or monolithic)
+        if self.moe_quant_config is not None and self.experts_cls is not None:
+            self.moe_kernel = make_mxfp4_moe_kernel(
+                moe_quant_config=self.moe_quant_config,
+                moe_config=self.moe,
+                mxfp4_backend=self.mxfp4_backend,
+                experts_cls=self.experts_cls,
+                routing_tables=layer._expert_routing_tables(),
+            )
+            self.moe_kernel.fused_experts.process_weights_after_loading(layer)

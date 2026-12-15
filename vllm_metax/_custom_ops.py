@@ -83,26 +83,18 @@ def gptq_gemm(
     b_q_weight: torch.Tensor,
     b_gptq_qzeros: torch.Tensor,
     b_gptq_scales: torch.Tensor,
-    b_g_idx: torch.Tensor,
     use_exllama: bool,
+    use_v2_format: bool,
     bit: int,
-    group_size: int,
-    perm_space: torch.Tensor,
-    temp_space: torch.Tensor,
-    dtype_bf16: bool,
 ) -> torch.Tensor:
     return torch.ops._C.gptq_gemm(
         a,
         b_q_weight,
         b_gptq_qzeros,
         b_gptq_scales,
-        b_g_idx,
         use_exllama,
+        use_v2_format,
         bit,
-        group_size,
-        perm_space,
-        temp_space,
-        dtype_bf16,
     )
 
 
@@ -113,13 +105,9 @@ if hasattr(torch.ops._C, "gptq_gemm"):
         b_q_weight: torch.Tensor,
         b_gptq_qzeros: torch.Tensor,
         b_gptq_scales: torch.Tensor,
-        b_g_idx: torch.Tensor,
         use_exllama: bool,
+        use_v2_format: bool,
         bit: int,
-        group_size: int,
-        perm_space: torch.Tensor,
-        temp_space: torch.Tensor,
-        dtype_bf16: bool,
     ) -> torch.Tensor:
         return torch.empty(
             (a.size(0), b_q_weight.size(1)), dtype=a.dtype, device=a.device
@@ -139,7 +127,7 @@ def indexer_k_quant_and_cache(
     kv_cache: torch.Tensor,
     slot_mapping: torch.Tensor,
     quant_block_size: int,
-    kv_cache_dtype: str,
+    kv_cache_dtype: str | None,
 ) -> None:
     if kv_cache.dtype in (torch.bfloat16, torch.float16):
         torch.ops._C_cache_ops.indexer_k_cache(k, kv_cache, slot_mapping)
@@ -262,3 +250,55 @@ def sgl_fused_moe_gate_opt(
         num_shared_experts,
         scale_factor,
     )
+
+
+def swiglustep_and_mul(
+    act_out: torch.Tensor,
+    act_in: torch.Tensor,
+    clamp_limit: float = 7.0,
+    alpha: float = 1.0,
+    beta: float = 0.0,
+) -> int:
+    return torch.ops._C.silu_and_mul_with_clamp(
+        act_out,
+        act_in,
+        float(clamp_limit),
+        float(alpha),
+        float(beta),
+        True,
+    )
+
+
+def swiglu_step_and_mul_per_block_quant(
+    input: torch.Tensor,
+    group_size: int = 128,
+    quant_dtype: torch.dtype = torch.float8_e4m3fn,
+    clamp_limit: float = 7.0,
+    alpha: float = 1.0,
+    beta: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    num_tokens = input.shape[0]
+    hidden_size = input.shape[-1] // 2
+
+    output = torch.empty(
+        (num_tokens, hidden_size), device=input.device, dtype=quant_dtype
+    )
+    scales = torch.empty(
+        (num_tokens, hidden_size // group_size),
+        device=input.device,
+        dtype=torch.float32,
+    )
+
+    torch.ops._C.swiglu_step_and_mul_per_block_quant(
+        output,
+        input,
+        float(clamp_limit),
+        scales,
+        group_size,
+        None,
+        False,
+        float(alpha),
+        float(beta),
+    )
+
+    return output, scales
