@@ -76,8 +76,9 @@ No upstream concrete model inheritance or construction is permitted.
 
 Port the target loader and keep the local DSA/MLA backend selection used by the
 `GlmMoeDsaForCausalLM` alias. Use target `get_fused_shared_expert_layers` with
-the actual EPLB setting, and use the resulting per-layer membership and the
-backend fusion gate for loading shared-expert weights. For W8A8, pass the model
+the actual EPLB setting. The loader uses membership in this set to choose
+between a separate shared projection and an appended fused expert slot.
+The live MoE layers determine whether their backend enables fusion. For W8A8, pass the model
 activation dtype to KV-B projection so the MACA linear method performs dynamic
 activation quantization. Select indexer dtypes from the implemented Q/K paths
 and verified backend capabilities. Reassess the separate CUDA V3.2/GLM decoder
