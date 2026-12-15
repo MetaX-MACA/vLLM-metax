@@ -3,7 +3,6 @@ name: Sync Branch to Tag
 on:
   push:
     branches:
-      - "v*-dev"
       - "v*-release"
 
 jobs:
@@ -15,8 +14,8 @@ jobs:
 
       - name: Extract clean tag from branch name
         run: |
-            BRANCH_NAME="${GITHUB_REF##*/}"   # e.g. v1.2.4-dev
-            CLEAN_TAG=$(echo "$BRANCH_NAME" | sed -E 's/-(dev|release)$//')  # -> v1.2.4
+            BRANCH_NAME="${GITHUB_REF##*/}"   # e.g. v1.2.4-release
+            CLEAN_TAG="${BRANCH_NAME%-release}"  # -> v1.2.4
             echo "BRANCH_NAME=$BRANCH_NAME" >> "$GITHUB_ENV"
             echo "TAG_NAME=$CLEAN_TAG" >> "$GITHUB_ENV"
             echo "Branch: $BRANCH_NAME -> Tag: $CLEAN_TAG"
