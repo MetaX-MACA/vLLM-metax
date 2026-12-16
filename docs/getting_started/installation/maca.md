@@ -20,7 +20,7 @@
 ## Requirements
 
 - OS: Linux
-- Python: 3.10 -- 3.12
+- Python: 3.11 -- 3.12
 - Hardware: MetaX C-series
 - SDK: MACA-SDK
 
@@ -52,7 +52,7 @@ export LD_LIBRARY_PATH=${MACA_PATH}/lib:${MACA_PATH}/ompi/lib:${MACA_PATH}/mxgpu
 Clone vllm-metax project:
 
 ```bash
-git clone https://github.com/MetaX-MACA/vLLM-metax
+git clone --branch releases/v0.32.0 https://github.com/MetaX-MACA/vLLM-metax.git
 cd vLLM-metax
 ```
 
@@ -78,7 +78,7 @@ Build the plugin:
 Clone vllm project:
 
 ```bash
-git clone  --depth 1 --branch releases/v0.32.0 https://github.com/vllm-project/vllm 
+git clone --depth 1 --branch v0.32.0 https://github.com/vllm-project/vllm.git
 cd vllm
 ```
 

@@ -13,10 +13,10 @@
         pip install uv
         ```
 
-        Then create the virtual environment with python 3.10 or above:
+        Then create the virtual environment with Python 3.11 or 3.12:
 
         ```bash
-        uv venv /opt/venv --python python3.10
+        uv venv /opt/venv --python python3.12
         ```
 
         And activate the virtual environment:

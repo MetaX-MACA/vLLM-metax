@@ -21,10 +21,11 @@ vLLM MetaX Plugin
 </p>
 
 ---
-> NOTE: The v0.31.0 version would be skipped and the next dev branch will be v0.32.0, which is aligned with vLLM v0.32.0.
-
 *Latest News* 🔥
 
+- [2026/12] Released vllm-metax **v0.32.0** 🚀 — aligned with vLLM *v0.32.0*, with updates to sparse attention and MoE routing.
+- [2026/11] Released vllm-metax **v0.30.0** 🚀 — aligned with vLLM *v0.30.0*, the GPUs are still waiting for their holiday break🎄.
+- [2026/11] Released vllm-metax **v0.29.0** 😎 — aligned with vLLM *v0.29.0*, updated!
 - [2026/10] Released vllm-metax **v0.28.0** 🚀 — aligned with vLLM *v0.28.0*, the holiday enjoyment has come to an end😭.
 - [2026/9] Released vllm-metax **v0.27.0** 🚀 — aligned with vLLM *v0.27.0*, happy National Day🎉!
 - [2026/9] Released vllm-metax **v0.26.0** 🚀 — aligned with vLLM *v0.26.0*, working hard to make it more💪.
@@ -64,7 +65,7 @@ These RFCs help ensure proper feature and functionality support when integrating
 - Hardware: MetaX C-series
 - OS: Linux
 - Software:
-    - Python >= 3.10, <= 3.12
+    - Python >= 3.11, <= 3.12
     - vLLM (the same version as vllm-metax)
     - Docker support
 
@@ -74,7 +75,7 @@ vLLM MetaX currently supports deployment only with Docker images released by the
 
 > The Dockerfile for other OS environments is still under testing.
 
-If you want to develop, debug, or test the latest features in vllm-metax, you may need to build it from source. Please follow this [*source build tutorial*](https://vllm-metax.readthedocs.io/en/v0.13.0/getting_started/installation/maca.html).
+If you want to develop, debug, or test the latest features in vllm-metax, you may need to build it from source. Please follow this [*source build tutorial*](docs/getting_started/installation/maca.md).
 
 ## Branch
 
@@ -91,8 +92,11 @@ Below are the maintained branches:
 | Branch | Status | Note |
 | --- | --- | --- |
 | master | N/A | Tracks vLLM main; functionality is not guaranteed |
-| releases/v0.28.0 | Released | Corresponds to vLLM release v0.26.0 |
-| releases/v0.27.0 | Released | Corresponds to vLLM release v0.26.0 |
+| releases/v0.32.0 | Released | Corresponds to vLLM release v0.32.0 |
+| releases/v0.30.0 | Released | Corresponds to vLLM release v0.30.0 |
+| releases/v0.29.0 | Released | Corresponds to vLLM release v0.29.0 |
+| releases/v0.28.0 | Released | Corresponds to vLLM release v0.28.0 |
+| releases/v0.27.0 | Released | Corresponds to vLLM release v0.27.0 |
 | releases/v0.26.0 | Released | Corresponds to vLLM release v0.26.0 |
 | releases/v0.25.0 | Released | Corresponds to vLLM release v0.25.0 |
 | releases/v0.24.0 | Released | Corresponds to vLLM release v0.24.0 |
