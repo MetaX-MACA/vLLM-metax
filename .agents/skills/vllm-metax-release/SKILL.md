@@ -30,13 +30,13 @@ A version update includes both GitHub branches for the same version. Prepare and
 Use the [v0.32.0 announcement](https://github.com/MetaX-MACA/vLLM-metax/releases/tag/v0.32.0) as a style example. Read the published text when revising an existing release so manual edits survive.
 
 1. Use the plugin tag as the default title. Remove the template heading from the body. Open with the matching upstream vLLM release and confirmed date. Use `vX.Y.Z` for tags and `X.Y.Z` for versions in paths and dependency tables. Keep plugin and upstream versions independent.
-2. Choose two to four highlights for a typical release. Adjust the number to fit the actual changes. Give each a short bold topic and a sentence describing the affected path, condition and new behavior. For example, “Eligible single-token FP32 gates use a Triton matrix-vector kernel.” Explain required migration steps prominently if behavior breaks compatibility.
+2. Repeat the template bullet for each distinct user-facing change. Group related changes and lead with the most important ones. There is no minimum or maximum count. Remove the template comment before sharing. Give each a short bold topic and a sentence describing the affected path, condition and new behavior. For example, “Eligible single-token FP32 gates use a Triton matrix-vector kernel.” Explain required migration steps prominently if behavior breaks compatibility.
 3. Finish with one line of public links separated by ` · `. Match the image label to the confirmed artifact. Check links against the actual document revision. A tag can predate documentation fixes on the stable branch. If so, use a verified corrected public ref and record the choice privately. Never move a tag to fix a link.
 4. Omit unconfirmed fields, empty bullets and unavailable links with their separators. Remove the date sentence if the month is unknown. Keep known issues, failure counts and private evidence out of public notes. Check the final Markdown for leftover `{{...}}`, duplicate titles and stale links.
 
 ### Bilingual documentation
 
-Use the same confirmed version, release date precision, comparison tag, image and feature scope in both languages. Localize the prose and date. Repeat rows for actual source dependencies and affected models. Include configuration names, defaults, compatibility constraints and concrete upgrade steps where relevant. Drop inapplicable sections in both languages and renumber the rest. Match the language switch and guide paths to each destination tree.
+Use the same confirmed version, release date precision, comparison tag, image and feature scope in both languages. Localize the prose and date. Repeat the main change bullet as needed, keeping the same topics in both languages. Repeat rows for actual source dependencies and affected models. Include configuration names, defaults, compatibility constraints and concrete upgrade steps where relevant. Drop inapplicable sections in both languages and renumber the rest. Match the language switch and guide paths to each destination tree.
 
 ## 1. Confirm the inputs before adapting
 
