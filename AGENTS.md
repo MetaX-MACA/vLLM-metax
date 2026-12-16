@@ -52,6 +52,7 @@ references; load only workflows relevant to the user's request.
 | --- | --- |
 | Independent staged/worktree/commit code review | [independent-review](.agents/skills/independent-review/SKILL.md) |
 | Full upgrade or coordinated component upgrade | [vllm-metax-upgrade](.agents/skills/vllm-metax-upgrade/SKILL.md) |
+| Version updates across GitHub release and dev branches, single-branch releases, and release documentation | [vllm-metax-release](.agents/skills/vllm-metax-release/SKILL.md) |
 | Cross-branch commit audit and interactive/daily source port | [vllm-metax-branch-port](.agents/skills/vllm-metax-branch-port/SKILL.md) |
 | Independent branch-port adversarial review | [independent-reviewer](.agents/agents/independent-reviewer.md) + [branch-port profile](.agents/skills/vllm-metax-branch-port/references/reviewer-profile.md) |
 | Upgrade environment preparation | [environment-check](.agents/skills/environment-check/SKILL.md) |
