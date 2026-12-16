@@ -137,7 +137,7 @@ def _is_moe_layer(config: PreTrainedConfig, layer_id: int) -> bool:
 
 
 class MiniMAXGemmaRMSNorm(nn.Module):
-    """Gemma-style RMS normalization with FP32 accumulation on MetaX.
+    """Gemma-style RMS normalization backed by fused FlashInfer kernels.
 
     When ``residual`` is given, the fused add + norm runs in place and the
     updated ``(x, residual)`` pair is returned.
@@ -157,17 +157,13 @@ class MiniMAXGemmaRMSNorm(nn.Module):
         x: torch.Tensor,
         residual: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
-        # NOTE(metax): Match the fused Gemma kernel's unrounded FP32 residual sum.
-        value = x.float()
-        if residual is not None:
-            value = value + residual.float()
-        variance = value.pow(2).mean(dim=-1, keepdim=True)
-        output = value * torch.rsqrt(variance + self.variance_epsilon)
-        output = (output * (self.weight.float() + 1.0)).to(x.dtype)
+        from flashinfer.norm import gemma_fused_add_rmsnorm, gemma_rmsnorm
+
         if residual is None:
-            return output
-        residual.copy_(value)
-        x.copy_(output)
+            return gemma_rmsnorm(x, self.weight, self.variance_epsilon)
+
+        # The fused kernel normalizes the FP32 sum before residual rounding.
+        gemma_fused_add_rmsnorm(x, residual, self.weight, self.variance_epsilon)
         return x, residual
 
 

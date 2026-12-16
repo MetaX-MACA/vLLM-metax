@@ -11,3 +11,4 @@
 # -----------------------------------------------------------------------------
 
 from . import disable_low_latency  # noqa: F401
+from . import disable_gemm_rs_ar  # noqa: F401

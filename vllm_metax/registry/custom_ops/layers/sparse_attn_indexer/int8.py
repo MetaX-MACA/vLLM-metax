@@ -44,6 +44,97 @@ from vllm.model_executor.layers.indexer_topk import (
     get_indexer_topk,
 )
 
+from vllm.triton_utils import tl, triton
+
+
+@triton.jit
+def _indexer_k_quant_and_cache_int8_kernel(
+    k_ptr,
+    kv_cache_int8_ptr,
+    kv_cache_fp32_ptr,
+    slot_mapping_ptr,
+    head_dim,
+    block_size,
+    page_stride,
+    BLOCK_D: tl.constexpr,
+    EPS: tl.constexpr,
+):
+    token_idx = tl.program_id(0)
+    dim_offsets = tl.arange(0, BLOCK_D)
+    dim_mask = dim_offsets < head_dim
+    values = tl.load(
+        k_ptr + token_idx * head_dim + dim_offsets,
+        mask=dim_mask,
+        other=0.0,
+    ).to(tl.float32)
+
+    absmax = tl.maximum(tl.max(tl.abs(values), axis=0), EPS)
+    scale = absmax / 127.0
+    quantized = tl.clamp(values / scale, -128.0, 127.0).to(tl.int8)
+
+    slot = tl.load(slot_mapping_ptr + token_idx).to(tl.int64)
+    valid = slot >= 0
+    page = slot // block_size
+    page_offset = slot % block_size
+
+    value_offsets = page * page_stride + page_offset * head_dim + dim_offsets
+    tl.store(
+        kv_cache_int8_ptr + value_offsets,
+        quantized,
+        mask=valid & dim_mask,
+    )
+
+    scale_offset = (page * page_stride + block_size * head_dim) // 4 + page_offset
+    tl.store(kv_cache_fp32_ptr + scale_offset, scale, mask=valid)
+
+
+def _indexer_k_quant_and_cache_int8(
+    k: torch.Tensor,
+    kv_cache: torch.Tensor,
+    slot_mapping: torch.Tensor,
+    quant_block_size: int,
+    head_dim: int,
+) -> None:
+    """Quantize one INT8 scale group per indexer K row and insert it."""
+    if k.ndim != 2 or k.shape[1] != head_dim:
+        raise ValueError(f"Expected K [tokens, {head_dim}], got {tuple(k.shape)}")
+    if k.dtype not in (torch.bfloat16, torch.float16):
+        raise TypeError(f"INT8 indexer K must be BF16/FP16, got {k.dtype}")
+    if not k.is_contiguous():
+        raise ValueError("INT8 indexer K must be contiguous")
+    if kv_cache.ndim != 3 or kv_cache.dtype != torch.uint8:
+        raise ValueError(
+            "INT8 indexer cache must be a uint8 [pages, block, width] tensor"
+        )
+    if quant_block_size != head_dim:
+        raise ValueError(
+            "INT8 indexer cache requires quant_block_size == head_dim, "
+            f"got {quant_block_size} and {head_dim}"
+        )
+    if kv_cache.shape[-1] != head_dim + 4:
+        raise ValueError(
+            f"INT8 indexer cache width must be {head_dim + 4}, got {kv_cache.shape[-1]}"
+        )
+
+    num_tokens = slot_mapping.shape[0]
+    if num_tokens == 0:
+        return
+
+    block_size = kv_cache.shape[1]
+    page_stride = kv_cache.stride(0)
+    _indexer_k_quant_and_cache_int8_kernel[(num_tokens,)](
+        k,
+        kv_cache.view(torch.int8),
+        kv_cache.view(torch.float32),
+        slot_mapping,
+        head_dim,
+        block_size,
+        page_stride,
+        BLOCK_D=triton.next_power_of_2(head_dim),
+        EPS=1e-4,
+        num_warps=1,
+    )
+
 
 def _gather_workspace_shapes_int8(
     total_seq_lens: int,
@@ -180,8 +271,12 @@ def sparse_attn_indexer_int8(
 
     if not skip_k_cache_insert:
         assert k is not None, "must set skip_k_cache_insert=True for k is None"
-        raise NotImplementedError(
-            "Unfused INT8 indexer cache insertion is not supported"
+        if use_pcp or dcp_world_size != 1 or use_fp4_cache or scale_fmt != "int8":
+            raise NotImplementedError(
+                "Unfused INT8 Indexer cache insertion requires PCP=DCP=1 and INT8 scale"
+            )
+        _indexer_k_quant_and_cache_int8(
+            k.contiguous(), kv_cache, slot_mapping, quant_block_size, head_dim
         )
 
     # The indexer and main MLA may classify the same short extend differently

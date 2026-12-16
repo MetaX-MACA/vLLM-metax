@@ -1455,6 +1455,9 @@ def _try_load_fp8_attn_proj(
 
     layer_prefix = name.rsplit(suffix, 1)[0]
     target_w = f"{layer_prefix}.{target_base}.weight"
+    # INT8 scales must reach the normal quantized weight loader.
+    if target_w in params_dict and params_dict[target_w].dtype == torch.int8:
+        return False
     target_s = f"{layer_prefix}.{target_base}.weight_scale_inv"
     # If the model actually kept this projection in FP8, let the normal path
     # handle it (it has a weight_scale_inv param).

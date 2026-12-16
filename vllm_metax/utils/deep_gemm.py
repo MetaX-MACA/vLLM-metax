@@ -23,6 +23,7 @@ from vllm.utils.deep_gemm import (
     logger,
     get_paged_mqa_page_sizes,  # noqa: F401
 )
+import vllm_metax.envs as mx_envs
 
 
 class DeepGemmQuantScaleFMT(Enum):
@@ -95,6 +96,23 @@ def _missing(*_: Any, **__: Any) -> NoReturn:
         "DeepGEMM backend is not available. Please install the `deep_gemm` "
         "package to enable BF16 kernels."
     )
+
+
+def _paged_mqa_context_lens(context_lens: torch.Tensor) -> torch.Tensor:
+    """Return ``context_lens`` with a version counter MACA kernels can read.
+
+    MACA's paged MQA logits backends key their segment-profile cache on
+    ``(weakref, context_lens._version)``. Tensors created under
+    ``torch.inference_mode()`` -- e.g. the metadata of the cudagraph memory
+    profile dummy run -- have no version counter, so that lookup raises
+    "Inference tensors do not track version counter". Cloning inside a disabled
+    inference mode yields an ordinary tensor; outside inference mode this is a
+    no-op, so steady-state decode pays nothing.
+    """
+    if not torch.is_inference(context_lens):
+        return context_lens
+    with torch.inference_mode(False):
+        return context_lens.clone()
 
 
 _grouped_impl: Callable[..., Any] | None = None
@@ -337,6 +355,7 @@ def bf16_paged_mqa_logits(
     _lazy_init()
     if _bf16_paged_mqa_logits_impl is None:
         return _missing()
+    context_lens = _paged_mqa_context_lens(context_lens)
     return _bf16_paged_mqa_logits_impl(
         q_bf16,
         kv_cache_bf16,
@@ -383,6 +402,7 @@ def int8_mqa_logits(
         cu_seqlen_ks,
         cu_seqlen_ke,
         clean_logits,
+        backend="triton" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "tilelang",
     )
 
 
@@ -593,6 +613,7 @@ def int8_paged_mqa_logits(
     _lazy_init()
     if _int8_paged_mqa_logits_impl is None:
         return _missing()
+    context_lens = _paged_mqa_context_lens(context_lens)
     # if not kv_cache.is_contiguous():
     #     return _int8_paged_mqa_logits_strided(
     #         q,
@@ -646,6 +667,12 @@ def tf32_hc_prenorm_gemm(
         out,
         sqrsum,
         num_split,
+        backend="torch"
+        if (
+            mx_envs.VLLM_METAX_SUPPORTS_FP8
+            and not mx_envs.VLLM_METAX_TF32_HC_PRENORM_GEMM_IMPL_MCTLASSEX
+        )
+        else "mctlassEx",
     )
 
 
@@ -736,6 +763,7 @@ def fp8_paged_mqa_logits(
     _lazy_init()
     if _fp8_paged_mqa_logits_impl is None:
         return _missing()
+    context_lens = _paged_mqa_context_lens(context_lens)
     return _fp8_paged_mqa_logits_impl(
         q,
         kv_cache,
@@ -792,6 +820,7 @@ def fp8_fp4_paged_mqa_logits(
     _lazy_init()
     if _fp8_fp4_paged_mqa_logits_impl is None:
         return _missing()
+    context_lens = _paged_mqa_context_lens(context_lens)
     return _fp8_fp4_paged_mqa_logits_impl(
         q,
         kv_cache,

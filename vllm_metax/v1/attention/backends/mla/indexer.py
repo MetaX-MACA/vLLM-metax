@@ -49,7 +49,6 @@ from vllm.v1.kv_cache_interface import (
     KVCacheSpec,
     MLAAttentionSpec,
 )
-import vllm_metax.envs as mx_envs
 
 logger = init_logger(__name__)
 
@@ -73,7 +72,7 @@ def dsa_indexer_uses_fp4(vllm_config: VllmConfig) -> bool:
 def dsa_dsv41_indexer_use(vllm_config: VllmConfig) -> tuple[bool, bool]:
     """Whether the DeepSeek sparse indexer should use the MXFP4 K cache."""
     kv_dtype = vllm_config.attention_config.resolve_indexer_kv_dtype(
-        "fp8" if mx_envs.VLLM_METAX_SUPPORTS_FP8 else "int8"
+        "fp8" if current_platform.supports_fp8() else "int8"
     )
     if kv_dtype not in DSA_INDEXER_KV_DTYPES:
         raise ValueError(
@@ -1057,7 +1056,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         # Align with deepgemm+metax
         num_blocks = get_num_blocks_paged_mqa_logits_metadata(self.num_sms)
         self.scheduler_metadata_buffer = torch.empty(
-            (num_blocks + 1, 2), dtype=torch.int32, device=self.device
+            (max(num_blocks + 1, 4096), 2), dtype=torch.int32, device=self.device
         )
 
         # Each compressed state must live on a single rank, so the DCP
@@ -1708,6 +1707,12 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                     self.num_sms,
                     indices=decode_indices,
                 )
+                if metadata.shape[0] > self.scheduler_metadata_buffer.shape[0]:
+                    self.scheduler_metadata_buffer = torch.empty(
+                        (metadata.shape[0] + 512, 2),
+                        dtype=torch.int32,
+                        device=self.device,
+                    )
                 schedule_metadata = self.scheduler_metadata_buffer[: metadata.shape[0]]
                 schedule_metadata[:] = metadata
 

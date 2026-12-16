@@ -107,6 +107,108 @@ monkey patches.
 | `enhancement/deepseek_v41_support.py`: package export `DeepseekV4FP8Config` | **Remove redundant export patch.** Target `model_executor/layers/quantization/__init__.py` uses the V4.1 package branch only for CUDA/ROCm. MetaX registers its quantization implementation through the platform/quantization registry instead. The package assignment and activation import are absent; retain verification of the actual registered config in the registry's audit scope. |
 | `enhancement/quant_kernels/moe_align_block_size.py`: prior run-only native ABI bridge | **Remove from the active inventory; current runtime disposition needs revalidation.** An earlier run introduced a seven-argument MCOPLIB/eight-argument upstream wrapper bridge. The current tree contains neither this module nor its activation import. Its historical component/model results cannot establish current ABI compatibility, and absence alone does not prove the underlying issue was fixed. Do not retain the old appended active-patch claim. |
 
+## DeepEP and DeepGEMM integration
+
+Upstream baseline for this review is vLLM v0.30.0 at
+[`ced6857afa0e`](https://github.com/vllm-project/vllm/tree/ced6857afa0e).
+
+| Area | Adaptation and removal condition |
+| --- | --- |
+| DeepEP LL and INT8 experts | Restore the receiver override independently of the target's MxMesh/DBO finalize implementation. Read clamp/alpha/beta from `activation_config`. Packed OAI SwiGLU uses mcoplib's `gemm1_limit` keyword; retain the dense activation fallback for unsupported fused variants. Remove the helpers when native modular experts accept this packed format directly. |
+| Source-packed runner | Preserve both `input_ids` and `shared_experts_input`; bind pending carriers to their producing runner. Correct the MetaX V4 decoder path to `models.deepseek_v4.metax.model`. In V4 source-packed mode, disable MHC's fused FFN RMSNorm and invoke the packed RMSNorm exactly once. Keep ordinary MHC normalization when the mode is off. Source-packed mode requires DeepEP, TP1/EP, no SP/PCP, no DBO/LoRA, and no routed transforms; MxMesh is rejected for byte-carrier dispatch. Remove the adapter when the model/runner provides a native packed-input edge. |
+| Mooncake early-ready | Fix the original indentation error and activate through lazy connector-factory hooks. Eagerly importing the native Mooncake engine during general plugin registration caused exit-time `double free` on the validation image; importing only when the factory selects Mooncake preserves ordinary plugin startup/teardown. Replace the removed DP-index helper with the target worker's `local_engines_only` / `data_parallel_rank_local` selection. Incomplete worker registration or notification failure closes sockets and backs off; malformed early messages leave regular metadata delivery usable. Preserve pending duplicate tracking at its capacity limit. Remove when upstream delivers ready events independently of scheduled model batches. |
+| Modular output alias | Do not reintroduce `modular_moe_output_alias`: the reviewed upstream `_fused_experts` already aliases compatible output buffers on non-ROCm platforms. |
+
+Defaults follow the final source commit: masked INT8 and Mooncake early-ready
+are enabled; source-packed dispatch and native masked activation are disabled.
+Set `VLLM_METAX_MASKED_INT8_MOE=0` or
+`VLLM_METAX_MOONCAKE_EARLY_READY=0` to disable the respective optimization.
+For source-packed V4 with clamped SiLU, set all three:
+`VLLM_METAX_MASKED_INT8_MOE=1`, `VLLM_METAX_SOURCE_PACKED_MOE=1`, and
+`VLLM_METAX_NATIVE_MASKED_ACT=1`.
+
+The masked INT8 switch controls both INT8- and INT4-weight paths and defaults
+to enabled for both. Set `VLLM_METAX_MASKED_INT8_MOE=0` to disable both paths.
+The old W4A8 masked spelling is no longer read. Either old source-packing
+activation input still enables the single shared adapter. New launch
+configurations should use `VLLM_METAX_MASKED_INT8_MOE` and
+`VLLM_METAX_SOURCE_PACKED_MOE` for both formats.
+The former reference-comparison mode has been removed.
+
+### Validation scope
+
+The operator checks covered masked INT8 experts with and without activation
+clamping, eager execution and graph replay. The two-node DeepEP check covered
+ordinary and source-packed INT8 dispatch with and without a zero-token rank.
+All eight rank and input combinations passed, with a maximum absolute error
+of 0.03125. A separate environment failed during RDMA initialization before
+dispatch. Confirm that DeepEP can initialize on the target deployment.
+
+An older mcoplib build exposed a ten-argument router schema where vLLM
+expected twelve. Standalone prefill checks used a temporary text-only
+workaround and a Triton attention fallback. Their results do not establish
+full-model accuracy, vision routing, transfer correctness or throughput with
+the release dependencies. Repeat those checks with matching native libraries
+before enabling source-packed inference in production.
+
+## DeepSeek V4.1 pipeline token identities
+
+`models/deepseek_v41/metax/model.py` carries `input_ids` alongside hidden
+states and pre-mix tensors across pipeline boundaries. Later stages need the
+original token identities for hash and vision-aware MoE routing, and for any
+local Engram layers. The receive-buffer factory uses an explicit int64 token
+buffer, and senders normalize token IDs to that dtype. Without this state,
+the V2 model runner supplies no token IDs to non-first stages and model
+warmup fails with `DeepSeek V4 vision MoE routing requires input_ids`.
+
+The buffer shape/dtype and receive-prefix behavior have CPU checks in the
+validation suite. DSV4.1 eager TP4/PP2 producers completed
+Mooncake PD requests with both TP4/PP2 and TP8/PP1 consumers on C550.
+Each topology passed 13 deterministic completion comparisons and four
+concurrent requests. Chinese streaming output consistency remains unresolved;
+this is a partial functional result, not full correctness or performance approval.
+`patch/enhancement/pp_kv_cache.py` now installs the empty-PP-group fix through
+MetaX's runtime patch decorator: retain global group IDs while skipping tensor
+views for groups with no local layers. It replaces
+`vllm.v1.core.kv_cache_utils.get_kv_cache_config_from_groups` and synchronizes
+same-name imports through the shared patch installer. The replacement mirrors
+the tested upstream allocation function, including attention-free, HiSparse
+and GLM5 special paths; the only allocation change is the empty-group guard.
+The former direct upstream-core patch is retained as historical reference and
+is no longer required when this MetaX patch is loaded. No vLLM source file is
+written. This patch does not fix physical/logical block-size mapping in Mooncake
+(issue #58362). Remove it after upstream handles empty local PP groups.
+DeepGEMM is unchanged.
+
+## DeepSeek V4.1 DP/EP without DeepEP
+
+`models/deepseek_v41/metax/engram.py:gather_engram_hashes` makes per-layer
+hash IDs contiguous before the node-local DP all-gather. The hash generator
+can return strided column views, and an unpadded view reached the MACA
+collective unchanged, failing with `Tensors must be contiguous`. Padded
+inputs already became contiguous through concatenation. Remove this copy
+when the hash producer guarantees the collective input layout.
+
+`model_executor/layers/fused_moe/experts/triton_moe.py:TritonExperts` excludes
+non-local expert assignments from both W4A8 alignment stages. The W4A8
+MCTLASS entry point does not implement the `filter_expert` contract used by
+other formats, so passing EP's -1 expert IDs causes a kernel memory violation.
+Zero the first workspace for W4A8 EP because omitted routed slots are not
+written; the second workspace already has EP zero-initialization. Other
+quantization formats retain their previous assignment and filtering behavior.
+Remove this workaround after the W4A8 native kernel safely handles and zeros
+non-local expert blocks.
+
+Validation uses an eager TP4/PP2 producer with EP4 and a two-node TP1/PP1,
+DP16/EP16 consumer, with `allgather_reducescatter` on C550. Targeted checks
+reproduce the old Engram layout failure and verify the corrected collective
+input and native local-expert alignment. Real PD requests reach DP0 through
+DP15, including a 16-request concurrent batch. Strict serial output parity
+passes 19 of 29 cases. At prompt lengths 255 and 1023, all 16 consumer ranks
+in standalone mode match the producer, but the saved PD outputs differ; this
+PD-path discrepancy remains unresolved and prevents full correctness approval.
+These changes do not modify DeepGEMM or enable DeepEP.
+
 ## Shared infrastructure
 
 | Module | Purpose and repair reason | Removal condition |

@@ -142,7 +142,6 @@ class GatedResidual(nn.Module):
             return hc_silu(self.input_mix_weight_down(xn), self.hc_count), None
 
         # NOTE(metax): maca does not support cutedsl `fused hc_down_silu`
-        use_fused = False  # noqa: F804
         down_and_injection = self.input_mix_weight_down_block_inject(xn)
         split_sizes = [self.lora_rank, self.hc_count, self.pad_size]
         lora, injection, _ = down_and_injection.split(split_sizes, dim=-1)

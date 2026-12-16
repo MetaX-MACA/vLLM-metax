@@ -23,6 +23,73 @@ def _is_maca() -> bool:
     return True
 
 
+@lru_cache(maxsize=8)
+def _qsa_shared_memory_limit(device_index: int) -> int:
+    """Return the per-block shared-memory limit Triton actually enforces.
+
+    On MACA the opt-in driver attribute can report more than Triton validates
+    against (the MoE-LoRA shared-memory patch in this repo has the same issue:
+    ``get_max_shared_memory_bytes`` returns 98 KiB while Triton rejects kernels
+    over 64 KiB).  The regular ``shared_memory_per_block`` is the attribute
+    that matches Triton's launch-time check, so prefer it over the opt-in value.
+    """
+    try:
+        props = torch.cuda.get_device_properties(device_index)
+    except Exception:  # noqa: BLE001 - properties may be unavailable on MACA
+        return 64 * 1024
+    limit = getattr(props, "shared_memory_per_block", 0)
+    if limit:
+        return int(limit)
+    # Fall back to the opt-in attribute only when the regular limit is absent.
+    optin = getattr(props, "shared_memory_per_block_optin", 0)
+    if optin:
+        return int(optin)
+    return 64 * 1024
+
+
+# Measured shared-memory requirements for the QSA split-k kernel at HEAD_DIM=256:
+#   * C500, BLOCK_N=64, num_stages=2 -> 74752 bytes  (limit 65536)
+#   * C500, BLOCK_N=64, num_stages=1 -> 73728 bytes  (limit 65536)
+#   * C600, BLOCK_N=64, num_stages=2 -> 141312 bytes (limit 131072)
+# The C600 log shows the same kernel needing ~141 KiB on a 128 KiB
+# device, so treating "has more than 64 KiB" as safe is wrong.  Keep the
+# verified-safe single-stage/BLOCK_N=32 config until a larger config has been
+# measured on a specific MetaX SKU.
+_QSA_STAGE2_REQUIRED_SMEM_BYTES = 141312
+_QSA_SINGLE_STAGE_BLOCK64_SMEM_BYTES = 140288
+
+
+@lru_cache(maxsize=8)
+def _qsa_num_stages(device_index: int) -> int:
+    """Pick a Triton pipeline depth that fits the device shared-memory limit.
+
+    Stage-2 launches of the QSA split-k kernel have exceeded the per-block
+    shared-memory limit on every affected MetaX SKU seen so far: C500
+    ``OutOfResources: Required: 74752, Hardware limit: 65536`` and
+    C600 ``OutOfResources: Required: 141312, Hardware limit: 131072``.
+    Keep the pipeline at one stage until a SKU-specific two-stage config has
+    been measured to fit.
+    """
+    if _qsa_shared_memory_limit(device_index) < _QSA_STAGE2_REQUIRED_SMEM_BYTES:
+        return 1
+    return 2
+
+
+@lru_cache(maxsize=8)
+def _qsa_max_block_n(device_index: int) -> int | None:
+    """Return a tighter ``BLOCK_N`` until a larger config fits on the SKU.
+
+    On C500, BLOCK_N=64 even with num_stages=1 needs ~73728 bytes, which is
+    over the 65536-byte limit, so it is halved to 32.  On C600 the same
+    BLOCK_N=64 needs ~140 KiB (single-stage estimate, given the measured
+    141312-byte two-stage launch), which is over the 131072-byte limit; keep
+    the same 32-token clamp there too until a larger tile is measured safe.
+    """
+    if _qsa_shared_memory_limit(device_index) < _QSA_SINGLE_STAGE_BLOCK64_SMEM_BYTES:
+        return 32
+    return None
+
+
 @triton.jit(do_not_specialize=["num_rows", "num_requests"])
 def _qsa_sparse_paged_gqa_splitk_kernel(
     q_ptr,
@@ -544,6 +611,7 @@ def _select_config(
     use_prefill_config: bool,
     num_columns: int,
     is_fp8: bool = False,
+    max_block_n: int | None = None,
 ) -> tuple[int, int, int, int]:
     """Select (block_n, num_warps, num_tiles, num_splits) for the kernel.
 
@@ -576,6 +644,8 @@ def _select_config(
         BLOCK_N, target_splits, num_warps = 64, 4, 2
     else:
         BLOCK_N, target_splits, num_warps = 64, 1, 2
+    if max_block_n is not None:
+        BLOCK_N = min(BLOCK_N, max_block_n)
     num_tiles = triton.cdiv(num_columns, BLOCK_N)
     # Never more splits than tiles, never empty.
     num_splits = min(target_splits, num_tiles)
@@ -663,8 +733,14 @@ def qsa_sparse_paged_attention(
     block_m = max(16, triton.next_power_of_2(group_size))
     selection_width = logical_indices.shape[1] - 1  # trailing column is the count
     block_n, partial_warps, num_tiles, num_splits = _select_config(
-        q.shape[0], k_cache.shape[2], use_prefill_config, selection_width, is_fp8
+        q.shape[0],
+        k_cache.shape[2],
+        use_prefill_config,
+        selection_width,
+        is_fp8,
+        max_block_n=_qsa_max_block_n(q.device.index or 0),
     )
+    launch_num_stages = _qsa_num_stages(q.device.index or 0)
 
     # Split=1 writes output directly and compiles out all workspace accesses.
     if num_splits == 1:
@@ -725,7 +801,7 @@ def qsa_sparse_paged_attention(
         BLOCK_N=block_n,
         IS_FP8=is_fp8,
         num_warps=partial_warps,
-        num_stages=2,
+        num_stages=launch_num_stages,
     )
     if num_splits == 1:
         return out
@@ -769,9 +845,15 @@ def warmup_qsa_sparse_paged_attention(
     block_m = max(16, triton.next_power_of_2(group_size))
 
     # Every config the dispatch can pick for this group size.
+    max_block_n = _qsa_max_block_n(kv_cache.device.index or 0)
     profiles = {
         _select_config(
-            num_rows, num_kv_heads, use_prefill_config, selection_width, is_fp8
+            num_rows,
+            num_kv_heads,
+            use_prefill_config,
+            selection_width,
+            is_fp8,
+            max_block_n=max_block_n,
         )
         for num_rows in range(1, 8193)
         for use_prefill_config in (False, True)
@@ -782,6 +864,7 @@ def warmup_qsa_sparse_paged_attention(
     # on the kernels, so any value here compiles the only variant.
     num_rows = 16
     num_requests = 16
+    launch_num_stages = _qsa_num_stages(kv_cache.device.index or 0)
     q_ptr = TritonWarmupTensor(
         torch.bfloat16, shape=(num_rows, num_query_heads, head_dim)
     )
@@ -869,7 +952,7 @@ def warmup_qsa_sparse_paged_attention(
             BLOCK_N=block_n,
             IS_FP8=is_fp8,
             num_warps=warps,
-            num_stages=2,
+            num_stages=launch_num_stages,
             grid=(num_rows, num_kv_heads, num_splits),
         )
         if num_splits > 1:
