@@ -14,7 +14,7 @@ The [v0.32.0 plugin branch](https://github.com/MetaX-MACA/vLLM-metax/tree/releas
 
 ## 2. Dependencies and images
 
-For the Python 3.12 image, see the [download page](https://developer.metax-tech.com/softnova/docker?chip_name=MXC500&package_kind=AI&dimension=docker&deliver_type=%E5%88%86%E5%B1%82%E5%8C%85&ai_frame=vllm-metax&frame_version=0.32.0&python_version=3.12). The following versions apply to source builds.
+For the PyTorch 2.10 image, see the [download page](https://developer.metax-tech.com/softnova/docker?package_name=vllm-metax:0.32.0-torch2.10). The following versions apply to source builds.
 
 | Component | Version |
 | --- | --- |
