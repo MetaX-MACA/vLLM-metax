@@ -45,17 +45,7 @@ See the [requirements](https://github.com/MetaX-MACA/vLLM-metax/tree/releases/v0
 2. Move from mcoplib 0.4.15 to the 0.4.16 build above. Rebuild local extensions with the matching PyTorch and MACA libraries.
 3. Update custom imports from `patch/performance` to `patch/enhancement/performance`. Source packing remains opt-in through `VLLM_METAX_SOURCE_PACKED_MOE=1` and requires masked INT8 MoE and compatible DeepEP settings.
 
-## 5. Known issues
-
-Of the 495 selected regression tests, 476 passed and 19 failed.
-
-- **FlashAttention (15 failures).** The checks cover head dimensions, backend selection and page sizes. Avoid direct paged FA2 calls with QK/V head dimensions `128/192` or `192/112`. The generic selector accepts both pairs, but BF16 results differed from the FP32 reference. For unequal dimensions, use the dedicated DiffKV backend with `192/128`. It rejects both affected pairs. The generic checks also accept a zero block size, and the cache wrapper can pass a six-token page to the kernel without first rejecting it.
-- **MRV2 warmup (4 failures).** The worker synchronizes once after graph capture. These tests still expect a second warmup pass and its failure handling.
-
-- **DeepSeek-V4.1.** The v0.30.0 checks left streaming consistency and output parity with DP16/EP16 without DeepEP unresolved. Recheck your deployment on v0.32.0. For DeepSeek-V4, the tensor-parallel size must divide the checkpoint's `o_groups`.
-- **Quantized experts.** The v0.30.0 source-packing checks covered selected operators. Full-model accuracy, disaggregated KV transfer and throughput still need validation on the target topology. Validate MiniMax-M3 MXFP4 with the intended weights before deployment.
-
-## 6. Related documentation
+## 5. Related documentation
 
 - [Quickstart and version matrix](/getting_started/quickstart/en.md#releases)
 - [Installation guide](/getting_started/installation/en.md)
