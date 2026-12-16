@@ -31,7 +31,9 @@ def _mqa_logits_by_dtype(
     if isinstance(q, tuple):
         q, q_scale = q
         if q_scale is not None:
-            raise NotImplementedError("Scaled MXFP4 Q requires the FP8/FP4 dispatch implementation")
+            raise NotImplementedError(
+                "Scaled MXFP4 Q requires the FP8/FP4 dispatch implementation"
+            )
     if q.dtype in (torch.bfloat16, torch.float16):
         return bf16_mqa_logits(q, kv[0], weights, cu_seqlen_ks, cu_seqlen_ke)
     if q.dtype == torch.int8:
