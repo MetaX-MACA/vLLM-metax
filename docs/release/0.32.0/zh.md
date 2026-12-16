@@ -45,17 +45,7 @@ PyTorch 2.10 镜像见[下载页](https://developer.metax-tech.com/softnova/dock
 2. 将 mcoplib 从 0.4.15 升级到上表的 0.4.16 构建，并使用匹配的 PyTorch 和 MACA 库重新编译本地扩展。
 3. 将自定义导入路径从 `patch/performance` 更新为 `patch/enhancement/performance`。源端打包仍需显式设置 `VLLM_METAX_SOURCE_PACKED_MOE=1`，同时启用 masked INT8 MoE 并使用兼容的 DeepEP 配置。
 
-## 5. 已知问题
-
-本次选取了 495 项回归测试，476 项通过，19 项失败。
-
-- **FlashAttention（15 项失败）。** 涉及头维度、后端选择和分页大小。请避免用 QK/V 头维度 `128/192` 或 `192/112` 直接调用 FA2 分页接口。通用选择器接受这两组维度，但 BF16 结果与 FP32 参考值有偏差。头维度不同时，请使用专用 DiffKV 后端的 `192/128` 组合。该后端会拒绝上述两组异常输入。通用校验还会接受大小为零的块，缓存接口也可能将每页 6 个 token 的输入直接传给内核。
-- **MRV2 预热（4 项失败）。** 工作进程在计算图捕获后只同步一次。这些测试仍按捕获后执行第二次预热及其失败处理的旧行为断言。
-
-- **DeepSeek-V4.1。** v0.30.0 测试中，流式输出一致性以及未启用 DeepEP 的 DP16/EP16 配置下的输出一致性尚未解决。请在 v0.32.0 上按目标部署配置复测。DeepSeek-V4 的张量并行大小必须整除权重的 `o_groups`。
-- **量化专家。** v0.30.0 的源端打包测试仅覆盖部分算子。整模型精度、分离部署的 KV 传输和吞吐量仍需在目标拓扑验证。部署 MiniMax-M3 MXFP4 前，请使用目标权重复测。
-
-## 6. 相关文档
+## 5. 相关文档
 
 - [快速开始与版本对应表](/getting_started/quickstart/zh.md#releases)
 - [安装指南](/getting_started/installation/zh.md)
