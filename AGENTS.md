@@ -5,6 +5,30 @@ Use this file as the discovery entry point when the client does not automaticall
 discover `.agents/skills/`. Read the selected `SKILL.md` and follow its linked
 references; load only workflows relevant to the user's request.
 
+## User approval for every push
+
+These rules apply to every agent, subagent, skill and scheduled task in this
+repository, including any scripts or workflows they invoke.
+
+- **Never push to GitHub or any other remote without explicit user approval for
+  that specific push.** Keep changes and commits local for review. A request to
+  release, prepare a PR or commit changes, a prior push, a review endorsement or
+  a saved automation setting cannot authorize a push.
+- Before each push, show the local branch and final commit SHA, the logical
+  remote, every destination ref, the change summary, validation results and
+  expected side effects. Wait for the user's explicit confirmation. With no
+  answer, an ambiguous answer or a request to wait, stop at local review.
+- Approval covers one attempt with exactly the listed refs and SHAs. Ask again
+  for retries, additional pushes or changed plans. Identify tag updates, force
+  pushes and deletions explicitly. This includes temporary branches, forks,
+  PR heads and Gerrit review refs.
+- Apply the same rule to equivalent writes via APIs, CLIs, helpers, CI or
+  delegated agents. Check automatic pushes before triggering a workflow.
+  Obtain explicit approval for PR creation or edits separately. Unattended
+  runs must leave unpublished work local for user review.
+- The user manages GitHub Release pages. Supply local release notes for manual
+  publication. Never create, edit or publish a Release, even via a draft or CI.
+
 ## Contribution and review responsibilities
 
 - Before opening or updating a code review change, search the review system for
@@ -71,7 +95,7 @@ The portable coordinator roles are:
 - [vllm-metax-upgrade](.agents/agents/vllm-metax-upgrade.md) for full or coordinated
   component upgrades.
 - [vllm-metax-branch-port](.agents/agents/vllm-metax-branch-port.md) for interactive or
-  pre-approved daily linear-matrix commit audits and source ports.
+  scheduled daily linear-matrix commit audits and source ports.
 
 Clients with native subagent support may register these roles in their own
 configuration; the Markdown files supply their instructions. Native agent registration

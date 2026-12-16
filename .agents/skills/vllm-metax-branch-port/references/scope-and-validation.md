@@ -160,9 +160,9 @@ checks pass and no known implementation failure remains. Keep unexecuted hardwar
 model coverage explicitly `UNVERIFIED`; this is not a fully validated configuration.
 Honor any specifically required acceptance test instead of silently waiving it.
 
-Publishing a reviewable port follows the user's existing publication authorization,
-required checks and the explicit confirmations above for review items. Reuse already
-confirmed limits; do not treat scope approval as confirmation of a new review risk.
+Before publishing, complete the required checks and confirm review items as above.
+Reuse confirmed limits. Each new review risk and each individual push require
+explicit user confirmation.
 An open review does not authorize merging it.
 
 Edge closure requires all selected behavior to be delivered and all required checks
