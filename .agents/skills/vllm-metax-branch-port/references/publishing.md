@@ -5,7 +5,13 @@ approval gate.
 
 ## Authorization and scope
 
-The approval must name:
+The audit records publication intent. For each attempt, follow
+[AGENTS.md](../../../../AGENTS.md#user-approval-for-every-push) after validation
+and before the push or the helper's `publish` command. Show the exact final SHA,
+remote, destination refs and effects. Wait for explicit user approval covering
+this push and any PR creation or body update the helper would perform.
+
+The plan must name the following items.
 
 - `publish_requested: true`;
 - the detected provider and logical remote name;
@@ -68,7 +74,7 @@ After all local validation passes and every selected commit has a fresh, unique
 4. Rebase or otherwise bind the reviewed patch to the latest frozen target baseline and
    obtain a validated `REVIEW.json` with `ENDORSE_PORT` for every published
    intent. A pending or non-endorsing review blocks the push.
-5. Push without force:
+5. After user confirmation of this push, push without force.
 
    ```bash
    git push --porcelain <logical-remote> HEAD:refs/for/<mx-target-branch>
@@ -166,7 +172,7 @@ follow the local-only rule below.
 6. Complete and validate `<run-dir>/PR_BODY.md` using the rules above. Record the exact
    pre-commit command and passing result in `Validation Evidence`. Use a concise title
    consistent with the change and the repository commit style.
-7. Push a dedicated branch without force:
+7. After user confirmation of this push, push a dedicated branch without force.
 
    ```bash
    git push --porcelain <github-remote> HEAD:refs/heads/<pr-branch>

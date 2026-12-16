@@ -1,8 +1,9 @@
 # Daily branch-port automation
 
-Use this reference for a scheduled, pre-approved end-to-end branch port. The human approves
-a bounded scope and publication policy once in a durable configuration; each daily run is
-then idempotent, run-scoped and blocked only by changed facts or unresolved risk.
+Scheduled runs prepare local commits for review. Reuse the configured scope and
+environment. Under [AGENTS.md](../../../../AGENTS.md#user-approval-for-every-push),
+a saved publication preference cannot authorize a push. Keep new configurations
+local and skip publication even if an existing configuration selects `auto`.
 
 ## One daily entry point
 
@@ -11,7 +12,8 @@ Start one fresh Codex task from the repository root:
 ```text
 Read .agents/agents/vllm-metax-branch-port.md and execute the daily port in daily mode
 using $METAX_BRANCH_PORT_HOME/state/config.json. Do not request approval again for facts
-already covered by that configuration. Do not merge or submit.
+already covered by that configuration. Stop after local review. Do not push, open or
+update a PR, merge or submit.
 ```
 
 The coordinator starts only the reviewer gates required by the recorded risk tier. `LOW`
@@ -35,7 +37,6 @@ Ask the user only for information that cannot be inferred safely:
 
 - source and target refs when the candidates are ambiguous;
 - all-source-only versus an explicit SHA subset;
-- local-only versus approved remote publication, plus draft-pending approval only when remote publication is enabled;
 - the accountable human scope owner and porting-developer identity;
 - source-author policy for current and future commits;
 - acceptable pending-validation categories and retry/time limits when overriding defaults.
@@ -105,8 +106,8 @@ A daily local run uses seven checks:
 6. the risk-tier review gate passes;
 7. the final local commit and run state are recorded.
 
-Remote authentication, PR-body validation, remote conflicts and publication receipts are
-conditional checks enabled only by `publication.mode: auto`.
+Legacy `publication.mode: auto` can enable additional preflight checks. Leave
+remote writes for interactive review regardless of the preflight result.
 
 ## Pre-approved configuration
 
@@ -121,8 +122,8 @@ Start from [DAILY-CONFIG.example.json](../assets/DAILY-CONFIG.example.json) and
 set scope `mode` to `explicit-shas` and list the selected source SHAs under
 `source_shas`; list any explicitly excluded SHAs under `exclude_source_shas`.
 
-The example files are the canonical schema. In addition to source, target and publication
-approval, `state/config.json` records:
+The example files are the canonical schema. In addition to source and target scope,
+`state/config.json` records:
 
 - porting-developer identity;
 - approved kernel provider and environment fingerprint;
@@ -134,9 +135,8 @@ approval, `state/config.json` records:
 - target-move and push-conflict retry policy;
 - maximum unattended runtime.
 
-The configuration approves only its named source/target scope, publication behavior and
-how to handle pre-defined risk categories. It never authorizes merge, Gerrit submit, or a
-new undisclosed design decision.
+Reuse the named source and target scope and predefined risk decisions only.
+Never infer approval for new design decisions or remote writes.
 
 ## Preflight before mutation
 
@@ -211,7 +211,7 @@ The local branch is unique:
 port-run/<run-id>
 ```
 
-The remote PR branch may remain stable and is updated later with `--force-with-lease`.
+Leave the remote PR branch unchanged.
 The manager records a lease in `$METAX_BRANCH_PORT_HOME/state/worktrees.json` and the run's
 `WORKTREE.json`.
 
@@ -284,16 +284,9 @@ VALIDATION.json
 
 ## Publication and cleanup
 
-Publication is skipped entirely when `publication.mode` is `local`. For an approved remote
-run, use `publish_branch_port.py` with the active lease and `REVIEW.json`:
-
-```bash
---worktree-json <run-dir>/WORKTREE.json \
---adversarial-review <run-dir>/REVIEW.json
-```
-
-The publisher revalidates the artifact and requires the reviewed worktree to equal the
-publishing checkout. It covers both Gerrit and GitHub.
+Report the local branch, final SHA and validation results. For publication, resume
+interactively with the [publication checks](publishing.md#authorization-and-scope)
+and a valid worktree lease. Never run the publisher unattended.
 
 After a successful or blocked run, release the lease. Schedule conservative cleanup:
 

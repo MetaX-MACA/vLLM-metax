@@ -1,6 +1,6 @@
 ---
 name: vllm-metax-branch-port
-description: Coordinate independent linear-matrix vLLM-MetaX branch ports in interactive or pre-approved daily mode, including target-worktree environment preparation, version-coupled MetaX/vLLM installation, commit adaptation and matrix closure without the full-upgrade coordinator.
+description: Coordinate independent linear-matrix vLLM-MetaX branch ports in interactive or local daily mode, including target-worktree environment preparation, version-coupled MetaX/vLLM installation, commit adaptation and matrix closure without the full-upgrade coordinator.
 ---
 
 # vLLM-MetaX Branch Port Coordinator
@@ -26,8 +26,9 @@ linked references. This role coordinates one source-to-target matrix edge at a t
   for applicability and final adversarial review. If it is unavailable, leave the gate
   pending and report that the change is not ready for automatic merge; never self-approve it.
 - Preserve user worktrees, identities and uncommitted changes.
-- Ask whether to publish to the remote as part of the initial audit approval. A yes may
-  publish only to the confirmed provider and refs; a no keeps the run local.
+- Record publication intent during audit approval. Before every push, follow
+  [AGENTS.md](../../AGENTS.md#user-approval-for-every-push). Neither the initial
+  audit decision nor the reviewer's endorsement authorizes a push.
 - Never store or print repository URLs or credentials. Refer to remotes by logical name.
 
 ## Matrix and version gate
@@ -145,24 +146,25 @@ full target-history search unless the target moved or the implementation deviate
 12. Close the matrix edge only when every source non-merge commit has a terminal
     disposition, all selected ports and validations are current, and both baselines and
     version bindings remain unchanged.
-13. If remote publication was approved, run
-    [publish_branch_port.py](../skills/vllm-metax-branch-port/scripts/publish_branch_port.py)
-    after closure. Before any Gerrit `refs/for/<branch>` push or GitHub PR, rebase onto
+13. For requested publication after closure, prepare the final candidate.
+    Before any Gerrit `refs/for/<branch>` push or GitHub PR, rebase onto
     the latest frozen target baseline and re-audit patch applicability. Launch the
     independent reviewer's final gate with the branch-port review profile and require
     `REVIEW.json` with `ENDORSE_PORT` for
     every published intent and fail-before/pass-after behavior evidence.
-    A pending or non-endorsing review blocks the remote mutation. Then push Gerrit
-    `mx/vX.Y.Z-dev` targets to `refs/for/<branch>`. For a GitHub PR targeting `master`,
+    A pending or non-endorsing review blocks the remote mutation. Gerrit targets
+    use `refs/for/<branch>`. For a GitHub PR targeting `master`,
     additionally run `pre-commit run --all-files` on the final tree and rerun after any hook
     changes until it passes without further changes. Copy
     `.github/PULL_REQUEST_TEMPLATE.md` to `<run-dir>/PR_BODY.md`; write the description in
     English, briefly state the validation method, provide a detailed explanation of the PR
     content, record the pre-commit and other evidence, use only
     `- Pending verification: <claim>` for pending checks, complete every checklist item,
-    and pass the file through `validate-pr-body`. The publisher reruns the all-files
-    pre-commit
-    command and blocks if it fails or modifies the tree. Create or reuse the PR only
+    and pass the file through `validate-pr-body`. Obtain explicit user approval for
+    this exact push and any PR writes before running
+    [publish_branch_port.py](../skills/vllm-metax-branch-port/scripts/publish_branch_port.py)
+    in publication mode. The publisher repeats the all-files check and blocks on
+    failure or a modified tree. Create or reuse the PR only
     when a GitHub remote owns master. If master is not a GitHub remote, record local-only
     and perform no remote mutation. After publication or a blocked run, release the worktree
     lease with `PUBLISHED`, `BLOCKED` or `ABANDONED`; do not reuse or overwrite the run
@@ -175,10 +177,9 @@ full target-history search unless the target moved or the implementation deviate
 ## Daily mode
 
 Read [daily-automation.md](../skills/vllm-metax-branch-port/references/daily-automation.md).
-The configuration pre-approves only the scope and publication facts it names. It does not
-approve unseen code, accept a material review risk, authorize merge or authorize Gerrit
-submission. Daily mode replaces the interactive matrix/publication confirmations, not the
-implementation, validation or independent-review safeguards.
+Reuse confirmed scope and environment facts only. Daily runs keep commits local.
+The configuration cannot authorize a push, PR, merge or Gerrit submission, waive
+validation or replace independent review.
 
 Use seven checkpoints:
 
@@ -201,8 +202,8 @@ Daily workflow:
 4. Run only the required review gates. Create the implementation worktree only after a
    required pre-implementation gate passes.
 5. Implement, validate, rebase onto the latest frozen target and run a fresh final review.
-6. In local publication mode, create local commits and stop. Remote publication is allowed
-   only when the configuration explicitly approves the detected provider and refs.
+6. Report local commits for review. Hand off requested publication to an interactive
+   session for explicit user confirmation of each push.
 7. Release the worktree lease and record `COMPLETED`, `NOOP` or `BLOCKED`.
 
 The default local run keeps `RUN.json`, `AUDIT.md`, `REVIEW.json` and `VALIDATION.json`.

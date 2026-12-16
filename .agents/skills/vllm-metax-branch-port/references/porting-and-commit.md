@@ -209,9 +209,11 @@ After every rebase to a newer target baseline, repeat target-first applicability
 falsification check before updating the PR. A conflict-free rebase does not prove the
 patch is still necessary.
 
-When publication was approved, validate provider authentication, target freshness and
+When publication is requested, validate provider authentication, target freshness and
 idempotency before the remote mutation. Obtain a validated `ENDORSE_PORT` final
 adversarial review for every published intent before either Gerrit or GitHub publication.
+Follow the [publication rules](publishing.md#authorization-and-scope) and wait for
+explicit user approval of each final push and any PR writes.
 For Gerrit, verify every new commit has its own `Change-Id` and push only to
 `refs/for/<mx-branch>`. For GitHub, additionally verify the master version gate, confirm
 `Validation Evidence` records the passing all-files pre-commit run, validate the

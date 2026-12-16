@@ -86,7 +86,7 @@ Absent versions are skipped automatically; they do not create placeholder edges.
 
 ## Daily automation
 
-For scheduled, pre-approved runs read [daily-automation.md](references/daily-automation.md)
+For scheduled local runs read [daily-automation.md](references/daily-automation.md)
 and invoke the [branch-port coordinator](../../agents/vllm-metax-branch-port.md) in daily
 mode. Daily runs are idempotent by run key, use unique run-scoped worktrees with active
 leases, and apply the configured risk tier. `LOW` runs use one fresh final review; `STANDARD`/`HIGH` use a
@@ -101,7 +101,10 @@ the remote whenever the detected target provider is Gerrit or GitHub. This is a 
 yes/no confirmation, not an inferred preference. If master has no GitHub remote, do not
 offer a PR: present the detected local-only mode for confirmation. When publication is
 possible and the answer is yes, read [publishing.md](references/publishing.md) and include
-the confirmed plan in the audit approval.
+the confirmed plan in the audit approval. This records intent only. After validation,
+follow [AGENTS.md](../../../AGENTS.md#user-approval-for-every-push) and wait for the
+user to approve each exact push and any PR writes before invoking a publisher. Daily
+runs stop at local review even if the configuration requests publication.
 
 - Before the audit, confirm the logical source and target remotes and their detected
   providers. Do not infer them silently.
@@ -254,9 +257,10 @@ A branch-port request includes relevant fixes, optimizations, features and adapt
 unless the user limits the scope. Account separately for documentation, formatting and
 test-only changes under the contribution policy. `OUT_OF_SCOPE` needs an explicit
 exclusion or approved scope rule; unavailable runtime checks are validation limits.
-Reuse the user's selection and publication authorization across turns, including a
-later instruction to include previously excluded commits. Track implementation and
-validation independently as defined in [scope-and-validation.md](references/scope-and-validation.md).
+Reuse the user's selection across turns, including a later instruction to include
+previously excluded commits. Never carry push approval forward to a new attempt.
+Track implementation and validation independently as defined in
+[scope-and-validation.md](references/scope-and-validation.md).
 
 ## Review items require explicit confirmation
 
@@ -374,5 +378,5 @@ facts in the template-derived pull request body; keep it current when review or
 validation changes. Update the matrix only after
 every source commit has its final disposition and the edge's validation is complete. Do
 not mark an edge `CLOSED` while any selected port, review item or stale baseline remains.
-Remote publication occurs only under the yes answer captured at approval. `master` PR
-creation completes the master publication phase; it does not authorize merge or submit.
+Each push requires explicit user approval of the final SHA and destination.
+Creating the `master` PR completes publication. Do not merge or submit.
