@@ -20,7 +20,7 @@ Record only what applies to the release.
 
 - **After resolving Git refs.** Save the full source and base SHAs, previous public tag, matching upstream vLLM ref, and findings about existing refs or overlapping PRs.
 - **After syncing the source.** Record the source sync commit, any failed or skipped hooks, and the separate repair and doc commits. List material deviations with their path, reason, and behavior impact.
-- **While finalizing docs.** Note the draft and template refs, confirmed date, public links, and evidence for model support and known issues. Check both languages.
+- **While finalizing docs.** Note the draft and template refs, confirmed date, public links, and evidence for model support and known issues. Keep known issues and test failure summaries in the private record. Check that the English, Chinese and GitHub Release notes omit them.
 - **When builds are available.** Record the source and build provenance, image tag or digest, wheel filename or checksum, source pins and actual artifact versions, and verified download links.
 - **Local review.** Record worktrees, branch names, final SHAs, validation results, known failures, the user's decision on runtime changes and pending claims. Record the title, tag and path to the release notes handed to the user.
 - **For each push attempt.** Start with approval pending. Record the logical remote, exact refs and SHAs, protection rules, side effects and the user's explicit decision. Reconfirm any retry or changed plan. Track PR creation or edits separately.
