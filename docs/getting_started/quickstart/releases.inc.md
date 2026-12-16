@@ -11,7 +11,7 @@
 <!-- --8<-- [end:zh-header] -->
 
 <!-- --8<-- [start:rows] -->
-| v0.32.0 | maca3.10.1.x | 0.4.16 | [vllm-metax:0.32.0](https://developer.metax-tech.com/softnova/docker?chip_name=MXC500&package_kind=AI&dimension=docker&deliver_type=%E5%88%86%E5%B1%82%E5%8C%85&ai_frame=vllm-metax&frame_version=0.32.0&python_version=3.12) |
+| v0.32.0 | maca3.10.1.x | 0.4.16 | [vllm-metax:0.32.0](https://developer.metax-tech.com/softnova/docker?package_name=vllm-metax:0.32.0-torch2.10) |
 | v0.30.0 | maca3.9.0.x | 0.4.15 | [vllm-metax:0.30.0](https://developer.metax-tech.com/softnova/docker?package_name=vllm-metax:0.30.0-torch2.10) |
 | v0.29.0 | maca3.9.0.x | 0.4.14 | [vllm-metax:0.29.0](https://developer.metax-tech.com/softnova/docker?package_name=vllm-metax:0.29.0-torch2.10) |
 | v0.28.0 | maca3.8.2.x | 0.4.13 | [vllm-metax:0.28.0](https://developer.metax-tech.com/softnova/docker?package_name=vllm-metax:0.28.0-torch2.10) |
