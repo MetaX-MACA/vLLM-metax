@@ -138,6 +138,10 @@ def with_mxsml_context(fn: Callable[_P, _R]) -> Callable[_P, _R]:
 class MacaPlatformBase(Platform):
     @classmethod
     def get_kv_cache_config_builder_cls(cls, vllm_config: VllmConfig) -> str:
+        from vllm_metax.models.step5 import is_step5_model
+
+        if is_step5_model(vllm_config):
+            return "vllm_metax.models.step5.kv_cache_config.Step5KVCacheConfigBuilder"
         return "vllm_metax.v1.core.kv_cache_config_builder.MacaKVCacheConfigBuilder"
 
     _enum = PlatformEnum.OOT
@@ -353,6 +357,13 @@ class MacaPlatformBase(Platform):
                 "vllm::mx_sparse_attn_indexer_int8"
             )
             compilation_config._attention_ops.append("vllm::mx_deepseek_v4_attention")
+
+        from vllm_metax.models.step5 import is_step5_model
+
+        if is_step5_model(vllm_config):
+            from vllm_metax.models.step5.config import configure_step5
+
+            configure_step5(vllm_config)
 
         # -------------------------------------------------------
         # Disable cascade attention for Maca platform currently
@@ -762,9 +773,12 @@ class MacaPlatformBase(Platform):
     @classmethod
     def validate_environ(cls, hard_fail: bool) -> None:
         """Validate upstream and MetaX environment variables."""
+        from vllm_metax.models.step5.envs import environment_variables as step5_envs
+
         known_variables = envs.environment_variables.keys() | set(
             mx_envs.environment_variables
         )
+        known_variables.update(step5_envs)
         for name, value in os.environ.items():
             if name == "VLLM_USE_V2_MODEL_RUNNER":
                 if value != "1":

@@ -56,6 +56,11 @@ def register_model():
     )
 
     ModelRegistry.register_model(
+        "Step5ForCausalLM", "vllm_metax.models.step5:Step5ForCausalLM"
+    )
+    ModelRegistry.register_model("Step5MTP", "vllm_metax.models.step5:Step5MTP")
+
+    ModelRegistry.register_model(
         "Qwen4ExpForCausalLM", "vllm_metax.models.qwen4_exp:Qwen4ExpForCausalLM"
     )
 

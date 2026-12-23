@@ -3,7 +3,7 @@
 #
 # -----------------------------------------------------------------------------
 # Purpose: Record a CUDA event after every FULL graph replay on multi-node DP.
-#     Step5's dispatch_cg_and_sync_dp wrapper calls maybe_wait_for_replay before
+#     The dispatch_cg_and_sync_dp wrapper calls maybe_wait_for_replay before
 #     returning a non-FULL descriptor, so eager (and PIECEWISE) batches are not
 #     submitted while a preceding FULL replay's MCCL host/proxy work may still
 #     overlap the eager collective on MCCL_GRAPH_MIXING_SUPPORT=0.
@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import os
+from contextvars import ContextVar
 
 import torch
 from vllm.config.compilation import CUDAGraphMode
@@ -36,6 +37,7 @@ try:
     _dispatch_original = _v2_runner.dispatch_cg_and_sync_dp
 except AttributeError:
     _dispatch_original = None
+force_eager_dispatch = ContextVar("force_eager_dispatch", default=False)
 _pending_full_replays: dict[torch.device, torch.cuda.Event] = {}
 _trace = os.getenv("VLLM_METAX_MRV2_GRAPH_EAGER_TRACE", "0") == "1"
 _trace_counts = {"record": 0, "wait": 0}
@@ -115,6 +117,8 @@ def _run_fullgraph_patched(self, desc):
 @patch("vllm.v1.worker.gpu.model_runner", "dispatch_cg_and_sync_dp", allow_missing=True)
 def _dispatch_cg_and_sync_dp_patched(*args, **kwargs):
     assert _dispatch_original is not None
+    if force_eager_dispatch.get():
+        kwargs["need_eager"] = True
     result = _dispatch_original(*args, **kwargs)
     # Multi-node MCCL does not guarantee graph/non-graph mixed submission under
     # MCCL_GRAPH_MIXING_SUPPORT=0. Wait for a preceding FULL replay before this

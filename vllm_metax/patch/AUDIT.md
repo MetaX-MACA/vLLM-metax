@@ -65,6 +65,7 @@ templates are not imported by the activation chain.
 | `enhancement/utils.py`: `moe_kernel_quantize_input` | **Retain narrow extension.** Intercept string `"int8"`, reject unsupported emulation and delegate every other dtype/argument to the captured target implementation. The installer synchronizes loaded same-name aliases. Remove when upstream handles the MetaX string descriptor and quantizer equivalently. |
 | `enhancement/MRV2/model_runner.py`: `AsyncOutput`, `GPUModelRunner.__init__` | **Update; conditional narrow wrapper.** When `VLLM_METAX_DISABLE_ASYNC_OUTPUT` is enabled, the replacement delegates the complete v0.35 `AsyncOutput` conversion and fault handling while supplying the main stream as the copy stream. It forwards the new draft/verified-token arrays and KV-transfer callback so those v0.35 outputs are not dropped. Remove after a native copy-stream option or resolution of the recorded output-copy issue. |
 | `enhancement/indexer_kv_dtype.py`: `IndexerKVDType`, `AttentionConfig.indexer_kv_dtype` | **Retain existing activation; inventory correction.** Extend target `config/attention.py` with INT8 and rebuild Pydantic metadata. Remove when the native config accepts INT8. This layout review does not validate INT8 cache execution. |
+| `enhancement/MRV2/graph_eager_sync.py`: `CudaGraphManager.run_fullgraph`, `dispatch_cg_and_sync_dp` | Keep a single dispatch hook for multi-node graph ordering and the scoped eager override during Step5 handoff. Remove the override when the runner accepts per-step eager requests directly. |
 
 ## Shared performance enhancements
 
@@ -105,6 +106,20 @@ a replacement automatically. Shared wrappers remain in the shared categories.
 | `models/kimi_k3/disable_gemm_rs_ar.py`: `models/kimi_k3/nvidia/model.py:maybe_init_gemm_rs_ar` | **Retain narrow initializer guard.** The exact v0.33 initializer imports CuTe DSL when GEMM-AR (enabled by default) or GEMM-RS is requested. MACA lacks the required NVIDIA kernels and multicast support. Return `False` before that import so callers keep their ordinary linear path. The existing low-latency table patch covers a different initializer. No registry hook gates this function. Activate through `models/kimi_k3/__init__.py`; remove when native backend gating or validated equivalent MACA kernels cover both modes. Fresh normal-plugin binding and both mode/flag cases are component evidence against v0.35, without a complete-model or speed claim. |
 | `models/qwen/qwen3_5_moe_loading.py`: `AutoWeightsLoader.load_weights` | **Retain.** Dequantize ignored INT8 shared-expert gates only for the exact Qwen3.5 MTP class; pair weights/scales regardless of input order and reject incomplete pairs. Delegate to the original loader, retaining its mapper and reload behavior. Remove when affected checkpoints or upstream loading resolve the ignored-gate mismatch. Real MTP weight loading remains required. |
 | `models/telechat3/telechat3_yarn.py`: `_get_and_verify_max_len` | **Retain.** Temporarily normalize TeleChat3's rotary name for target `config/model.py` validation, preserve nested `None` RoPE entries and restore caller-owned config afterward. An already-scaled maximum of 32768 with factor 4 remains 32768. Remove when upstream recognizes `telechat3-yarn` with these length semantics. |
+
+## Step5 model patches
+
+In v0.35.0 (`4cc0dd4cb95e`), resolving `Step5ForCausalLM` or `Step5MTP`
+through `models/step5/__init__.py` imports `patch/models/step5.py` on demand.
+The eager patch list does not import it. Once loaded, the wrappers are
+process-wide. Check activation with `tests/patch/test_step5_patch_layout.py`
+and verify non-Step5 delegation in the same process before runtime sign-off.
+
+| Module / target | Decision, repair reason and removal condition |
+| --- | --- |
+| `models/step5_handoff.py` | Retain the runner execution context, graph dispatch and connector pre-forward hooks for Step5 paged transfers and simulated prefill. Remove when the connector receives the reordered batch layout before forward. |
+| `models/step5_side_storage_profile.py` | Retain the Step5 worker profiling wrapper to account for private DSA scratch before KV sizing. Remove when the runner accounts for that storage. |
+| `models/step5_summary_cache.py` | Retain KV binding and request update hooks to bind, clear and copy Step5 summary storage. Remove when the cache manager supports owner-linked side storage. |
 
 ## Removed and migrated patches
 
