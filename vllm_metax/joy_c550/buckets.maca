@@ -1,0 +1,55 @@
+// TP-only local W8A8 route layout, C550. Each independent native wave groups up to 64 routes.
+#include <mcr/mc_runtime.h>
+#include <cstdint>
+using Mask=unsigned long long;
+constexpr Mask all=~Mask(0);
+template<int Routes>
+__global__ void pack_local(const int* ids,int* tokens,int* experts,int* padded) {
+    constexpr int waves=(Routes+63)/64;
+    constexpr int threads=waves*64;
+    const int tid=threadIdx.x;
+    const int lane=tid%64;
+    const int wave=tid/64;
+    const int e=tid<Routes ? ids[tid] : -1;
+    const bool valid=unsigned(e)<256u;
+    // The MoE kernel only consumes whole 16-row tiles.
+    for(int i=tid;i<Routes*16;i+=threads) tokens[i]=Routes;
+    if(tid<Routes) experts[tid]=-1;
+    Mask matching=__ballot_sync(all,valid);
+    #pragma unroll
+    for(int bit=0;bit<8;bit++){
+        const bool set=(e&(1<<bit))!=0;
+        const Mask bits=__ballot_sync(all,set);
+        matching &= set ? bits : ~bits;
+    }
+    const Mask prior=(Mask(1)<<lane)-1;
+    const int rank=__builtin_popcountll(prior&matching);
+    const bool is_first=valid && (rank%16==0);
+    const Mask first=__ballot_sync(all,is_first);
+    const Mask starts=first & matching & (prior | (Mask(1)<<lane));
+    const int index=63-__builtin_clzll(starts|1ull);
+    int tile=__builtin_popcountll(first&((Mask(1)<<index)-1));
+    __shared__ int populations[waves];
+    if(lane==0) populations[wave]=__builtin_popcountll(first);
+    __syncthreads();
+    int total=0;
+    #pragma unroll
+    for(int w=0;w<waves;w++) {
+        total+=populations[w];
+        if(w<wave) tile+=populations[w];
+    }
+    if(!tid) *padded=16*total;
+    if(valid) tokens[16*tile+(rank&15)]=tid;
+    if(is_first) experts[tile]=e;
+}
+extern "C" int assign_local(const int* ids,int* tokens,int* experts,int* padded,int rows,mcStream_t stream){
+    // Return this dispatch's status directly. The previous GEMV can leave
+    // the thread-local last-error slot set during stream capture.
+    void *args[]={&ids,&tokens,&experts,&padded};
+#define RUN(N) case N:return int(mcLaunchKernel(reinterpret_cast<const void*>(pack_local<N*8>),dim3(1),dim3(((N+7)/8)*64),args,0,stream));
+    switch(rows){
+        RUN(1) RUN(2) RUN(3) RUN(4) RUN(6) RUN(8) RUN(9)
+        default:return -1;
+    }
+    return -1;
+}

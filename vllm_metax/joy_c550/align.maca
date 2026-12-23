@@ -1,0 +1,51 @@
+#include <mc_runtime.h>
+// One CTA; bounded to 256 experts, up to 1536 routed pairs.
+// Register-resident rank from the histogram avoids a second atomic pass.
+template<int B, int I>
+__global__ void joy_prefill_align_256(const int* ids, int n, int* sorted,
+                                      int* experts, int* padded) {
+    __shared__ int hist[256], scan[2][256];
+    const int t = threadIdx.x;
+    hist[t] = 0;
+    int id[I], rank[I];
+    __syncthreads();
+    #pragma unroll
+    for(int i=0; i<I; ++i) {
+        int j = t + i*256;
+        id[i] = j<n ? ids[j] : -1;
+        if((unsigned)id[i] < 256u) rank[i] = atomicAdd(&hist[id[i]],1);
+    }
+    int cap = n + (n < 256 ? n : 256)*(B-1);
+    for(int i=t; i<cap; i+=256) sorted[i]=n;
+    for(int i=t; i<(cap+B-1)/B; i+=256) experts[i]=-1;
+    __syncthreads();
+    int blocks = (hist[t]+B-1)/B;
+    scan[0][t]=blocks;
+    #pragma unroll
+    for(int i=0;i<8;i++){
+        __syncthreads();
+        int a = scan[i&1][t];
+        if(t >= (1<<i)) a += scan[i&1][t-(1<<i)];
+        scan[(i+1)&1][t] = a;
+    }
+    int end=scan[0][t];
+    hist[t]=(end-blocks)*B;
+    if(t==255) *padded=end*B;
+    for(int i=end-blocks;i<end;i++) experts[i]=t;
+    __syncthreads();
+    #pragma unroll
+    for(int i=0;i<I;i++)
+        if((unsigned)id[i]<256u) sorted[hist[id[i]]+rank[i]]=t+i*256;
+}
+extern "C" int launch(const int* ids, int n,int b,int* sorted,int* experts,int* padded,mcStream_t stream) {
+    if(n<1 || n>1536) return -1;
+    switch(b) {
+    #define RUN(B) case B: \
+        if (n <= 256) joy_prefill_align_256<B,1><<<1,256,0,stream>>>(ids,n,sorted,experts,padded); \
+        else joy_prefill_align_256<B,6><<<1,256,0,stream>>>(ids,n,sorted,experts,padded); \
+        break
+    RUN(16); RUN(32);
+    default: return -2;
+    }
+    return (int)mcGetLastError();
+}
