@@ -8,10 +8,8 @@ from vllm.model_executor.layers.fused_moe import (
     RoutedExperts,
     UnquantizedFusedMoEMethod,
 )
-from vllm.model_executor.layers.fused_moe.oracle.fp8 import (
-    convert_to_fp8_moe_kernel_format,
-)
 from vllm_metax.model_executor.layers.fused_moe.oracle.fp8 import (
+    convert_to_fp8_moe_kernel_format,
     make_fp8_moe_kernel,
     resolve_fp8_moe_weight_block_shape,
     select_fp8_moe_backend,
@@ -163,7 +161,6 @@ class Fp8MoEMethod(vllm_Fp8MoEMethod):
         # Shuffle weights to runtime format.
         w13, w2, w13_scale, w2_scale = convert_to_fp8_moe_kernel_format(
             experts_cls=self.experts_cls,
-            fp8_backend=self.fp8_backend,
             layer=layer,
             w13=w13,
             w2=w2,

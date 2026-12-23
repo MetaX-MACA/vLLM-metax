@@ -2,11 +2,15 @@
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 import pytest
 
+from vllm.model_executor.layers.fused_moe import oracle
 from vllm.model_executor.layers.quantization import get_quantization_config
+from vllm.utils.deep_gemm import get_mk_alignment_for_contiguous_layout
 
 import vllm_metax.registry  # noqa: F401
 import vllm_metax.registry.custom_ops.activation as activation_ops
 import vllm_metax.registry.custom_ops.layernorm as layernorm_ops
+from vllm_metax.model_executor.layers.fused_moe.oracle import fp8 as metax_fp8
+from vllm_metax.registry.quant_config import fp8 as registry_fp8
 
 
 QUANTIZATION_CLASSES = {
@@ -75,6 +79,68 @@ def test_registry_modules_import_without_precompiled_kernel_fallback():
         mxfp4,
     ]
     assert all(module.__file__ for module in modules)
+
+
+def test_fp8_moe_kernel_conversion_uses_metax_oracle():
+    assert (
+        registry_fp8.convert_to_fp8_moe_kernel_format
+        is metax_fp8.convert_to_fp8_moe_kernel_format
+    )
+    assert (
+        registry_fp8.convert_to_fp8_moe_kernel_format
+        is not oracle.fp8.convert_to_fp8_moe_kernel_format
+    )
+
+
+class _Fp8Experts:
+    prepare_fp8_weights = None
+
+
+class _Layer:
+    weight_block_size = [128, 128]
+
+
+def test_fp8_moe_kernel_conversion_accepts_metax_backend():
+    constants = [object() for _ in range(4)]
+    with pytest.raises(ValueError, match="No FP8 MoE experts"):
+        registry_fp8.convert_to_fp8_moe_kernel_format(
+            None,
+            _Layer(),
+            *constants,
+            None,
+            None,
+        )
+    converted = registry_fp8.convert_to_fp8_moe_kernel_format(
+        _Fp8Experts,
+        _Layer(),
+        *constants,
+        None,
+        None,
+    )
+    assert all(
+        actual is expected
+        for actual, expected in zip(converted, constants, strict=True)
+    )
+
+
+def test_fp8_moe_deepgemm_fallback_uses_maca_layout(monkeypatch):
+    called = []
+
+    def prepare(w13, w2, w13_scale, w2_scale, block_shape):
+        called.append(block_shape)
+        return w13, w2, w13_scale, w2_scale
+
+    monkeypatch.setattr(metax_fp8, "prepare_fp8_moe_layer_for_deepgemm", prepare)
+    constants = tuple(object() for _ in range(4))
+    registry_fp8.convert_to_fp8_moe_kernel_format(
+        _Fp8Experts,
+        _Layer(),
+        *constants,
+        None,
+        None,
+        fp8_backend=oracle.fp8.Fp8MoeBackend.DEEPGEMM,
+    )
+    assert called == [tuple(get_mk_alignment_for_contiguous_layout())]
 
 
 # The upstream FP8 quantization tests exercise the registered quantizer.

@@ -69,8 +69,8 @@ def convert_to_fp8_moe_kernel_format(
         return prepare(
             layer, w13, w2, w13_scale, w2_scale, w13_input_scale, w2_input_scale
         )
-    # NOTE(metax): Local expert classes do not yet expose the v0.35 hook; retain
-    # the verified backend-specific DeepGEMM layout conversion as a fallback.
+    # NOTE(metax): Local expert classes do not yet expose the release-0.35 hook;
+    # retain the verified backend-specific DeepGEMM layout conversion.
     if fp8_backend is None:
         return w13, w2, w13_scale, w2_scale
     block_quant = hasattr(layer, "weight_block_size")
