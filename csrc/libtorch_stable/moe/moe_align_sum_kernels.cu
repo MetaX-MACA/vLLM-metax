@@ -1,5 +1,6 @@
 #include <array>
 #include <cub/cub.cuh>
+#include <type_traits>
 
 #include <cuda_runtime.h>
 #include <torch/csrc/stable/macros.h>
@@ -367,6 +368,71 @@ __device__ void _count_and_sort_expert_tokens(
   }
 }
 
+// Short routes fit in one CTA. Keep each route's slot from the histogram
+// update so the scatter needs neither a global cursor nor another launch.
+template <typename scalar_t, int Threads>
+__global__ void moe_align_short_routes_kernel(
+    const scalar_t* __restrict__ topk_ids,
+    int32_t* __restrict__ sorted_token_ids, int32_t* __restrict__ expert_ids,
+    int32_t* __restrict__ total_tokens_post_pad, int32_t num_experts,
+    int32_t block_size, int32_t num_routes, int32_t capacity,
+    int32_t* __restrict__ scatter_idx) {
+  using Scan = cub::BlockScan<int32_t, Threads, cub::BLOCK_SCAN_WARP_SCANS>;
+  __shared__ typename Scan::TempStorage scan_storage;
+  __shared__ int32_t offsets[Threads];
+  const int tid = threadIdx.x;
+  offsets[tid] = 0;
+  // num_routes is one past the last valid route. Leave it in padding slots.
+  for (int i = tid; i < capacity; i += Threads) {
+    sorted_token_ids[i] = num_routes;
+  }
+  // Finish zeroing all counters before any thread increments one.
+  __syncthreads();
+
+  int experts[2];
+  int slots[2];
+#pragma unroll
+  for (int j = 0; j < 2; ++j) {
+    const int route = tid + j * Threads;
+    const scalar_t id = route < num_routes ? topk_ids[route] : -1;
+    const bool valid = id >= 0 && id < num_experts;
+    experts[j] = valid ? static_cast<int>(id) : -1;
+    // The old count gives this route a unique slot within its expert.
+    slots[j] = valid ? atomicAdd(&offsets[experts[j]], 1) : 0;
+    if (scatter_idx != nullptr && route < num_routes) {
+      scatter_idx[route] = valid ? route : -1;
+    }
+  }
+  // Every route must be counted before we round up to whole blocks.
+  __syncthreads();
+
+  // Unused lanes contribute zero, including the tail of a partial expert wave.
+  const int blocks = CEILDIV(offsets[tid], block_size);
+  int first, total;
+  Scan(scan_storage).ExclusiveSum(blocks, first, total);
+  // Convert block indices to row offsets and reuse the counter storage.
+  offsets[tid] = first * block_size;
+  if (tid == 0) {
+    *total_tokens_post_pad = total * block_size;
+  }
+  for (int i = 0; i < blocks; ++i) {
+    expert_ids[first + i] = tid;
+  }
+  for (int i = total + tid; i < CEILDIV(capacity, block_size); i += Threads) {
+    expert_ids[i] = -1;
+  }
+  // Each route may use a start offset written by another thread.
+  __syncthreads();
+
+#pragma unroll
+  for (int j = 0; j < 2; ++j) {
+    if (experts[j] >= 0) {
+      // Expert ranges are disjoint and slots are unique, so no atomics here.
+      sorted_token_ids[offsets[experts[j]] + slots[j]] = tid + j * Threads;
+    }
+  }
+}
+
 template <typename scalar_t>
 __global__ void moe_align_block_size_kernel(
     const scalar_t* __restrict__ topk_ids,
@@ -715,6 +781,32 @@ void moe_align_block_size(torch::stable::Tensor topk_ids, int64_t num_experts,
 
   VLLM_STABLE_DISPATCH_INTEGRAL_AND_UNSIGNED_TYPES(
       topk_ids.scalar_type(), "moe_align_block_size_kernel", [&] {
+        if constexpr (std::is_same_v<scalar_t, int32_t> ||
+                      std::is_same_v<scalar_t, int64_t>) {
+          const auto routes = topk_ids.numel();
+          // One counter and up to two routes per thread. Bound the sentinel
+          // fill: for larger buffers the existing parallel fill is faster.
+          const int threads = num_experts <= 256 && routes <= 512 ? 256 : 512;
+          const auto capacity = sorted_token_ids.size(0);
+          constexpr int max_fill_per_thread = 24;
+          if (!has_expert_map && num_experts > 64 && num_experts <= 512 &&
+              routes > 0 && routes <= 1024 && block_size > 0 &&
+              block_size <= 128 && capacity <= max_fill_per_thread * threads) {
+            auto kernel =
+                threads == 256
+                    ? vllm::moe::moe_align_short_routes_kernel<scalar_t, 256>
+                    : vllm::moe::moe_align_short_routes_kernel<scalar_t, 512>;
+            kernel<<<1, threads, 0, stream>>>(
+                reinterpret_cast<const scalar_t*>(topk_ids.const_data_ptr()),
+                reinterpret_cast<int32_t*>(sorted_token_ids.mutable_data_ptr()),
+                reinterpret_cast<int32_t*>(experts_ids.mutable_data_ptr()),
+                reinterpret_cast<int32_t*>(
+                    num_tokens_post_pad.mutable_data_ptr()),
+                num_experts, block_size, routes, capacity, scatter_ptr);
+            return;
+          }
+        }
+
         // calc needed amount of shared mem for `cumsum` tensors
         bool small_batch_expert_mode =
             (topk_ids.numel() < 1024) && (num_experts <= 64);
