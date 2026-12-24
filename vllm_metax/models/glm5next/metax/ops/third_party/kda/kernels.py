@@ -21,7 +21,7 @@ from vllm.third_party.flash_linear_attention.ops.index import prepare_chunk_indi
 from vllm.third_party.flash_linear_attention.ops.l2norm import l2norm_fwd
 from vllm.third_party.flash_linear_attention.ops.op import exp2, log
 from vllm.third_party.flash_linear_attention.ops.solve_tril import solve_tril
-from vllm.third_party.flash_linear_attention.ops.utils import FLA_CHUNK_SIZE, is_amd
+from vllm.third_party.flash_linear_attention.ops.utils import FLA_CHUNK_SIZE
 from vllm.triton_utils import tl, triton
 from vllm.utils.math_utils import RCP_LN2, cdiv, next_power_of_2
 
@@ -30,8 +30,10 @@ from vllm_metax.models.glm5next.metax.ops.third_party.kda.fused_recurrent import
     token_stride,
 )
 
-BT_LIST_AUTOTUNE = [32, 64, 128]
-NUM_WARPS_AUTOTUNE = [2, 4, 8, 16] if is_amd else [4, 8, 16, 32]
+# NOTE(metax): MACA Wave64 caps blocks at 1024 threads (num_warps <= 16) and
+# enforces a 4 KB/thread private-memory ceiling where BT=128, num_warps=2 spills.
+BT_LIST_AUTOTUNE = [32, 64]
+NUM_WARPS_AUTOTUNE = [4, 8, 16]
 
 
 def fused_recurrent_kda_fwd(
@@ -57,11 +59,15 @@ def fused_recurrent_kda_fwd(
     B, T, H, K, V = *k.shape, v.shape[-1]
     HV = v.shape[2]
     N = B if cu_seqlens is None else len(cu_seqlens) - 1
-    BK, BV = next_power_of_2(K), min(next_power_of_2(V), 8)
+    # NOTE(metax): Use BV=32 with num_warps=2, num_stages=1 on MACA Wave64 to
+    # reduce redundant q/k/g reloads (up to 4x for V >= 32) while keeping the
+    # [BV, BK] state accumulator within register budget and avoiding unneeded
+    # software-pipelining overhead on T=1 decode.
+    BK, BV = next_power_of_2(K), min(next_power_of_2(V), 32)
     NK, NV = cdiv(K, BK), cdiv(V, BV)
     assert NK == 1, "NK > 1 is not supported yet"
-    num_stages = 3
-    num_warps = 1
+    num_stages = 1
+    num_warps = 2
 
     if compute_gate:
         assert a_log is not None and g_bias is not None, (
@@ -206,8 +212,8 @@ def fused_recurrent_kda(
     configs=[
         triton.Config({"BK": BK}, num_warps=num_warps, num_stages=num_stages)
         for BK in [32, 64]
-        for num_warps in [1, 2, 4, 8]
-        for num_stages in [2, 3, 4]
+        for num_warps in [2, 4]
+        for num_stages in [1, 2]
     ],
     key=["BC"],
 )
@@ -231,7 +237,11 @@ def chunk_kda_scaled_dot_kkt_fwd_kernel_intra_sub_inter(
     NC: tl.constexpr,
     IS_VARLEN: tl.constexpr,
 ):
-    i_t, i_c, i_bh = tl.program_id(0).to(tl.int64), tl.program_id(1), tl.program_id(2)
+    i_t, i_c, i_bh = (
+        tl.program_id(0).to(tl.int64),
+        tl.program_id(1),
+        tl.program_id(2).to(tl.int64),
+    )
     i_b, i_h = i_bh // H, i_bh % H
     i_i, i_j = i_c // NC, i_c % NC
     if IS_VARLEN:
@@ -240,8 +250,8 @@ def chunk_kda_scaled_dot_kkt_fwd_kernel_intra_sub_inter(
             tl.load(chunk_indices + i_t * 2 + 1).to(tl.int64),
         )
         bos, eos = (
-            tl.load(cu_seqlens + i_n).to(tl.int32),
-            tl.load(cu_seqlens + i_n + 1).to(tl.int32),
+            tl.load(cu_seqlens + i_n).to(tl.int64),
+            tl.load(cu_seqlens + i_n + 1).to(tl.int64),
         )
         T = eos - bos
     else:
@@ -329,7 +339,11 @@ def chunk_kda_scaled_dot_kkt_fwd_kernel_intra_sub_intra(
     BK: tl.constexpr,
     IS_VARLEN: tl.constexpr,
 ):
-    i_t, i_i, i_bh = tl.program_id(0).to(tl.int64), tl.program_id(1), tl.program_id(2)
+    i_t, i_i, i_bh = (
+        tl.program_id(0).to(tl.int64),
+        tl.program_id(1),
+        tl.program_id(2).to(tl.int64),
+    )
     i_b, i_h = i_bh // H, i_bh % H
     if IS_VARLEN:
         i_n, i_t = (
@@ -337,8 +351,8 @@ def chunk_kda_scaled_dot_kkt_fwd_kernel_intra_sub_intra(
             tl.load(chunk_indices + i_t * 2 + 1).to(tl.int64),
         )
         bos, eos = (
-            tl.load(cu_seqlens + i_n).to(tl.int32),
-            tl.load(cu_seqlens + i_n + 1).to(tl.int32),
+            tl.load(cu_seqlens + i_n).to(tl.int64),
+            tl.load(cu_seqlens + i_n + 1).to(tl.int64),
         )
         T = eos - bos
     else:
@@ -482,8 +496,8 @@ def chunk_kda_scaled_dot_kkt_fwd(
 @triton.autotune(
     configs=[
         triton.Config({}, num_warps=num_warps, num_stages=num_stages)
-        for num_warps in [2, 4, 8]
-        for num_stages in [2, 3, 4]
+        for num_warps in [2, 4]
+        for num_stages in [1, 2]
     ],
     key=["H", "K", "V", "BT", "BK", "BV", "IS_VARLEN"],
 )
@@ -513,7 +527,7 @@ def recompute_w_u_fwd_kernel(
     IS_VARLEN: tl.constexpr,
     DOT_PRECISION: tl.constexpr,
 ):
-    i_t, i_bh = tl.program_id(0).to(tl.int64), tl.program_id(1)
+    i_t, i_bh = tl.program_id(0).to(tl.int64), tl.program_id(1).to(tl.int64)
     i_b, i_h = i_bh // H, i_bh % H
     if IS_VARLEN:
         i_n, i_t = (
@@ -521,8 +535,8 @@ def recompute_w_u_fwd_kernel(
             tl.load(chunk_indices + i_t * 2 + 1).to(tl.int64),
         )
         bos, eos = (
-            tl.load(cu_seqlens + i_n).to(tl.int32),
-            tl.load(cu_seqlens + i_n + 1).to(tl.int32),
+            tl.load(cu_seqlens + i_n).to(tl.int64),
+            tl.load(cu_seqlens + i_n + 1).to(tl.int64),
         )
         T = eos - bos
     else:
@@ -632,9 +646,9 @@ def recompute_w_u_fwd(
     configs=[
         triton.Config({"BK": BK, "BV": BV}, num_warps=num_warps, num_stages=num_stages)
         for BK in [32, 64]
-        for BV in [64, 128]
-        for num_warps in [2, 4, 8]
-        for num_stages in [2, 3, 4]
+        for BV in [32, 64]
+        for num_warps in [2, 4]
+        for num_stages in [1, 2]
     ],
     key=["BT"],
 )
@@ -658,7 +672,11 @@ def chunk_gla_fwd_kernel_o(
     BV: tl.constexpr,
     IS_VARLEN: tl.constexpr,
 ):
-    i_v, i_t, i_bh = tl.program_id(0), tl.program_id(1).to(tl.int64), tl.program_id(2)
+    i_v, i_t, i_bh = (
+        tl.program_id(0),
+        tl.program_id(1).to(tl.int64),
+        tl.program_id(2).to(tl.int64),
+    )
     i_b, i_h = i_bh // H, i_bh % H
     if IS_VARLEN:
         i_tg = i_t
@@ -667,8 +685,8 @@ def chunk_gla_fwd_kernel_o(
             tl.load(chunk_indices + i_t * 2 + 1).to(tl.int64),
         )
         bos, eos = (
-            tl.load(cu_seqlens + i_n).to(tl.int32),
-            tl.load(cu_seqlens + i_n + 1).to(tl.int32),
+            tl.load(cu_seqlens + i_n).to(tl.int64),
+            tl.load(cu_seqlens + i_n + 1).to(tl.int64),
         )
         T = eos - bos
         NT = tl.cdiv(T, BT)
@@ -796,7 +814,11 @@ def kda_gate_cumsum_fwd_kernel(
     HAS_BIAS: tl.constexpr,
     IS_VARLEN: tl.constexpr,
 ):
-    i_d, i_t, i_bh = tl.program_id(0), tl.program_id(1).to(tl.int64), tl.program_id(2)
+    i_d, i_t, i_bh = (
+        tl.program_id(0),
+        tl.program_id(1).to(tl.int64),
+        tl.program_id(2).to(tl.int64),
+    )
     i_b, i_h = i_bh // H, i_bh % H
     if IS_VARLEN:
         i_n, i_t = (
@@ -804,8 +826,8 @@ def kda_gate_cumsum_fwd_kernel(
             tl.load(chunk_indices + i_t * 2 + 1).to(tl.int64),
         )
         bos, eos = (
-            tl.load(cu_seqlens + i_n).to(tl.int32),
-            tl.load(cu_seqlens + i_n + 1).to(tl.int32),
+            tl.load(cu_seqlens + i_n).to(tl.int64),
+            tl.load(cu_seqlens + i_n + 1).to(tl.int64),
         )
         T = eos - bos
     else:
