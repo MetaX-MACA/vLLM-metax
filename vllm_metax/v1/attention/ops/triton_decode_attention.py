@@ -45,6 +45,27 @@ is_maca_ = True
 
 logger = logging.getLogger(__name__)
 
+# /------------------------  Metax Modification -------------------------\
+_DEFAULT_SCALE_CACHE: dict[torch.device, torch.Tensor] = {}
+
+
+def _get_default_scale(device: torch.device) -> torch.Tensor:
+    if device.type == "cuda" and device.index is None:
+        device = torch.device("cuda", torch.cuda.current_device())
+    scale = _DEFAULT_SCALE_CACHE.get(device)
+    if scale is None:
+        scale = torch.ones((), dtype=torch.float32, device=device)
+        can_cache = not torch.compiler.is_compiling()
+        if can_cache and device.type == "cuda":
+            with torch.cuda.device(device):
+                can_cache = not torch.cuda.is_current_stream_capturing()
+        if can_cache:
+            _DEFAULT_SCALE_CACHE[device] = scale
+    return scale
+
+
+# \------------------------  Metax Modification -------------------------/
+
 # Only print the following warnings when triton version < 3.2.0.
 # The issue won't affect performance or accuracy.
 if version.parse(triton.__version__) < version.parse("3.2.0"):
@@ -225,10 +246,6 @@ def _decode_att_m_fwd(
     k_scale,
     v_scale,
 ):
-    # /------------------------  Metax Modification -------------------------\
-    BLOCK = 64 if not is_maca_ else 8
-    # \------------------------- Metax Modification -------------------------/
-
     NUM_KV_SPLITS = num_kv_splits
     Lk = k_buffer.shape[-1]
     Lv = v_buffer.shape[-1]
@@ -238,11 +255,21 @@ def _decode_att_m_fwd(
     grid = (batch, head_num, NUM_KV_SPLITS)
     kv_group_num = q.shape[1] // k_buffer.shape[-2]
 
-    num_warps = 4
-    if kv_group_num != 1:
-        # /------------------------  Metax Modification -------------------------\
-        num_warps = 1 if is_maca_ else 2
-        # \------------------------- Metax Modification -------------------------/
+    # /------------------------  Metax Modification -------------------------\
+    if k_scale is None:
+        k_scale = _get_default_scale(q.device)
+    if v_scale is None:
+        v_scale = _get_default_scale(q.device)
+    if is_maca_:
+        max_dim = max(Lk, Lv)
+        BLOCK = 64 if max_dim <= 128 else (32 if max_dim <= 256 else 16)
+        num_warps = 2
+        num_stages = 1
+    else:
+        BLOCK = 64
+        num_warps = 4 if kv_group_num == 1 else 2
+        num_stages = 2
+    # \------------------------- Metax Modification -------------------------/
 
     BLOCK_DMODEL = triton.next_power_of_2(Lk)
     BLOCK_DV = triton.next_power_of_2(Lv)
@@ -277,7 +304,7 @@ def _decode_att_m_fwd(
         PAGE_SIZE=page_size,
         logit_cap=logit_cap,
         num_warps=num_warps,
-        num_stages=2,
+        num_stages=num_stages,
         Lk=Lk,
         Lv=Lv,
     )
@@ -319,6 +346,7 @@ def _fwd_grouped_kernel_stage1(
     Lk: tl.constexpr,
     Lv: tl.constexpr,
     IS_MLA: tl.constexpr = False,
+    COALESCED_K: tl.constexpr = False,
 ):
     cur_batch = tl.program_id(0)
     cur_head_id = tl.program_id(1)
@@ -367,10 +395,15 @@ def _fwd_grouped_kernel_stage1(
     acc = tl.zeros([BLOCK_H, BLOCK_DV], dtype=tl.float32)
 
     if split_kv_end > split_kv_start:
-        base_offs_k = cur_kv_head * stride_buf_kh + offs_d[:, None]
+        if COALESCED_K:
+            base_offs_k = cur_kv_head * stride_buf_kh + offs_d[None, :]
+            if BLOCK_DPE > 0:
+                base_offs_kpe = cur_kv_head * stride_buf_kh + offs_dpe[None, :]
+        else:
+            base_offs_k = cur_kv_head * stride_buf_kh + offs_d[:, None]
+            if BLOCK_DPE > 0:
+                base_offs_kpe = cur_kv_head * stride_buf_kh + offs_dpe[:, None]
         base_offs_v = cur_kv_head * stride_buf_vh + offs_dv[None, :]
-        if BLOCK_DPE > 0:
-            base_offs_kpe = cur_kv_head * stride_buf_kh + offs_dpe[:, None]
 
         ks = tl.load(k_scale)
         vs = tl.load(v_scale)
@@ -388,29 +421,54 @@ def _fwd_grouped_kernel_stage1(
                 kv_page_number * stride_buf_kpbs + (offs_n % PAGE_SIZE) * stride_buf_kbs
             )
 
-            # explicitly facilitate overlapping load/compute
-            offs_buf_k = kv_off_k[None, :] + base_offs_k
-            k = tl.load(
-                K_Buffer + offs_buf_k,
-                mask=(offs_n[None, :] < split_kv_end) & (mask_d[:, None]),
-                other=0.0,
-                cache_modifier=".cg",
-            )
-
-            if k.dtype.is_fp8():
-                k = (k.to(tl.float32) * ks).to(q.dtype)
-            qk = tl.dot(q, k.to(q.dtype))
-            if BLOCK_DPE > 0:
-                offs_buf_kpe = kv_off_k[None, :] + base_offs_kpe
-                kpe = tl.load(
-                    K_Buffer + offs_buf_kpe,
-                    mask=(offs_n[None, :] < split_kv_end) & (mask_dpe[:, None]),
+            if COALESCED_K:
+                # Coalesced [BLOCK_N, BLOCK_DMODEL] K load along contiguous HEAD_DIM
+                offs_buf_k = kv_off_k[:, None] + base_offs_k
+                k = tl.load(
+                    K_Buffer + offs_buf_k,
+                    mask=(offs_n[:, None] < split_kv_end) & (mask_d[None, :]),
                     other=0.0,
                     cache_modifier=".cg",
                 )
-                if kpe.dtype.is_fp8():
-                    kpe = (kpe.to(tl.float32) * ks).to(qpe.dtype)
-                qk += tl.dot(qpe, kpe.to(qpe.dtype))
+                if k.dtype.is_fp8():
+                    k = (k.to(tl.float32) * ks).to(q.dtype)
+                k_q = k.to(q.dtype)
+                qk = tl.dot(q, tl.trans(k_q))
+                if BLOCK_DPE > 0:
+                    offs_buf_kpe = kv_off_k[:, None] + base_offs_kpe
+                    kpe = tl.load(
+                        K_Buffer + offs_buf_kpe,
+                        mask=(offs_n[:, None] < split_kv_end) & (mask_dpe[None, :]),
+                        other=0.0,
+                        cache_modifier=".cg",
+                    )
+                    if kpe.dtype.is_fp8():
+                        kpe = (kpe.to(tl.float32) * ks).to(qpe.dtype)
+                    qk += tl.dot(qpe, tl.trans(kpe.to(qpe.dtype)))
+            else:
+                # explicitly facilitate overlapping load/compute
+                offs_buf_k = kv_off_k[None, :] + base_offs_k
+                k = tl.load(
+                    K_Buffer + offs_buf_k,
+                    mask=(offs_n[None, :] < split_kv_end) & (mask_d[:, None]),
+                    other=0.0,
+                    cache_modifier=".cg",
+                )
+
+                if k.dtype.is_fp8():
+                    k = (k.to(tl.float32) * ks).to(q.dtype)
+                qk = tl.dot(q, k.to(q.dtype))
+                if BLOCK_DPE > 0:
+                    offs_buf_kpe = kv_off_k[None, :] + base_offs_kpe
+                    kpe = tl.load(
+                        K_Buffer + offs_buf_kpe,
+                        mask=(offs_n[None, :] < split_kv_end) & (mask_dpe[:, None]),
+                        other=0.0,
+                        cache_modifier=".cg",
+                    )
+                    if kpe.dtype.is_fp8():
+                        kpe = (kpe.to(tl.float32) * ks).to(qpe.dtype)
+                    qk += tl.dot(qpe, kpe.to(qpe.dtype))
             qk *= sm_scale
 
             if logit_cap > 0:
@@ -419,6 +477,10 @@ def _fwd_grouped_kernel_stage1(
             qk = tl.where(
                 mask_h[:, None] & (offs_n[None, :] < split_kv_end), qk, float("-inf")
             )
+
+            n_e_max = tl.maximum(tl.max(qk, 1), e_max)
+            re_scale = tl.exp(e_max - n_e_max)
+            p = tl.exp(qk - n_e_max[:, None])
 
             if not IS_MLA:
                 kv_off_v = (
@@ -433,15 +495,14 @@ def _fwd_grouped_kernel_stage1(
                 )
                 if v.dtype.is_fp8():
                     v = (v.to(tl.float32) * vs).to(q.dtype)
+            elif COALESCED_K:
+                v = k_q
             else:
                 # MLA uses a single c_kv.
                 # loading the same c_kv to interpret it as v is not necessary.
                 # transpose the existing c_kv (aka k) for the dot product.
                 v = tl.trans(k)
 
-            n_e_max = tl.maximum(tl.max(qk, 1), e_max)
-            re_scale = tl.exp(e_max - n_e_max)
-            p = tl.exp(qk - n_e_max[:, None])
             acc *= re_scale[:, None]
             acc += tl.dot(p.to(v.dtype), v)
 
@@ -511,13 +572,6 @@ def _decode_grouped_att_m_fwd(
         BLOCK_DPE = 0
     BLOCK_DV = triton.next_power_of_2(Lv)
 
-    BLOCK = 32
-
-    # /------------------------- Metax Modification -------------------------\
-    if is_maca_:
-        BLOCK = 16
-    # \------------------------- Metax Modification -------------------------/
-
     batch, head_num = q.shape[0], q.shape[1]
     kv_group_num = q.shape[1] // k_buffer.shape[-2]
 
@@ -529,13 +583,28 @@ def _decode_grouped_att_m_fwd(
         NUM_KV_SPLITS,
     )
 
+    # /------------------------- Metax Modification -------------------------\
+    if k_scale is None:
+        k_scale = _get_default_scale(q.device)
+    if v_scale is None:
+        v_scale = _get_default_scale(q.device)
+    coalesced_k = False
     extra_kargs = {}
+    num_warps = 4
     num_stages = 2
+    BLOCK = 32
     if is_maca_:
-        # https://rocm.docs.amd.com/en/latest/how-to/rocm-for-ai/inference-optimization/workload.html#mi300x-triton-kernel-performance-optimization
-        # https://github.com/triton-lang/triton/blob/main/third_party/amd/backend/compiler.py
-        extra_kargs = {"scenario": "mla"}
         num_stages = 1
+        if not is_mla and max(BLOCK_DMODEL, BLOCK_DV) <= 128:
+            # Coalesced [BLOCK_N, BLOCK_DMODEL] K loads + 2-warp Wave64 occupancy
+            coalesced_k = True
+            BLOCK = 32
+            num_warps = 2
+        else:
+            BLOCK = 16
+            num_warps = 2 if is_mla else 4
+            extra_kargs = {"scenario": "mla"}
+    # \------------------------- Metax Modification -------------------------/
 
     _fwd_grouped_kernel_stage1[grid](
         q,
@@ -569,11 +638,12 @@ def _decode_grouped_att_m_fwd(
         NUM_KV_SPLITS=NUM_KV_SPLITS,
         PAGE_SIZE=page_size,
         logit_cap=logit_cap,
-        num_warps=4,
+        num_warps=num_warps,
         num_stages=num_stages,
         Lk=Lk,
         Lv=Lv,
         IS_MLA=is_mla,
+        COALESCED_K=coalesced_k,
         **extra_kargs,
     )
 
@@ -779,9 +849,9 @@ def decode_attention_fwd(
     assert num_kv_splits == attn_logits.shape[2]
 
     if k_scale is None:
-        k_scale = torch.tensor(1.0, dtype=torch.float32, device=q.device)
+        k_scale = _get_default_scale(q.device)
     if v_scale is None:
-        v_scale = torch.tensor(1.0, dtype=torch.float32, device=q.device)
+        v_scale = _get_default_scale(q.device)
 
     kv_group_num = q.shape[1] // v_buffer.shape[-2]
 
