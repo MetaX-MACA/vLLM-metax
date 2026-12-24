@@ -35,23 +35,27 @@ __global__ void merge_attn_states_kernel(
   const uint pack_size = 16 / sizeof(scalar_t);
   const uint threads_per_head = head_size / pack_size;
 
-  const uint global_idx = blockIdx.x * NUM_THREADS + threadIdx.x;
-  const uint token_head_threads = num_tokens * num_heads * threads_per_head;
+  const uint64_t global_idx =
+      static_cast<uint64_t>(blockIdx.x) * NUM_THREADS + threadIdx.x;
+  const uint64_t token_head_threads =
+      static_cast<uint64_t>(num_tokens) * num_heads * threads_per_head;
 
   if (global_idx >= token_head_threads) return;
 
   // global_idx -> token_idx + head_idx + pack_idx
-  const uint token_head_idx = global_idx / threads_per_head;
-  const uint pack_idx = global_idx % threads_per_head;
+  const uint64_t token_head_idx = global_idx / threads_per_head;
+  const uint pack_idx = static_cast<uint>(global_idx % threads_per_head);
 
-  const uint token_idx = token_head_idx / num_heads;
-  const uint head_idx = token_head_idx % num_heads;
+  const uint64_t token_idx = token_head_idx / num_heads;
+  const uint64_t head_idx = token_head_idx % num_heads;
 
   const uint pack_offset = pack_idx * pack_size;  // (0~15)*8, etc.
-  const uint src_head_offset = token_idx * num_heads * prefix_head_stride +
-                               head_idx * prefix_head_stride;
-  const uint dst_head_offset = token_idx * num_heads * output_head_stride +
-                               head_idx * output_head_stride;
+  const uint64_t src_head_offset =
+      token_idx * num_heads * prefix_head_stride +
+      head_idx * prefix_head_stride;
+  const uint64_t dst_head_offset =
+      token_idx * num_heads * output_head_stride +
+      head_idx * output_head_stride;
   const scalar_t* prefix_head_ptr = prefix_output + src_head_offset;
   const scalar_t* suffix_head_ptr = suffix_output + src_head_offset;
   output_t* output_head_ptr = output + dst_head_offset;
