@@ -151,6 +151,15 @@ void rotary_embedding(
   int num_kv_heads = key.has_value() ? key_hidden_size / head_size : num_heads;
   STD_TORCH_CHECK(num_heads % num_kv_heads == 0);
 
+  STD_TORCH_CHECK(query.stride(-1) == 1,
+                  "query must have unit stride on the last dimension");
+  if (key.has_value()) {
+    STD_TORCH_CHECK(key->stride(-1) == 1,
+                    "key must have unit stride on the last dimension");
+  }
+  STD_TORCH_CHECK(cos_sin_cache.stride(-1) == 1,
+                  "cos_sin_cache must have unit stride on the last dimension");
+
   int rot_dim = cos_sin_cache.size(1);
   int seq_dim_idx = positions_ndim - 1;
   int64_t query_stride = query.stride(seq_dim_idx);
