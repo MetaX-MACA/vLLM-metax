@@ -18,6 +18,7 @@ import vllm_metax.envs as mx_envs
         ("VLLM_METAX_DISABLE_ASYNC_OUTPUT", True),
         ("VLLM_METAX_ENABLE_MRV2_HWQ_BALANCING", False),
         ("VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB", False),
+        ("VLLM_METAX_QSA_C500_FAST_ATTN", True),
         ("USE_VLLM_TRITON_EXPERT", False),
     ],
 )
