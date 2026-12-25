@@ -268,9 +268,11 @@ class cmake_build_ext(build_ext):
 
 
 def _build_joy_routing(build_lib: str) -> None:
-    """Build the MACA routing library that ``vllm_metax.joy_c550.routing`` loads."""
-    src = os.path.join(ROOT_DIR, "vllm_metax", "joy_c550")
-    out_dir = os.path.join(build_lib, "vllm_metax", "joy_c550")
+    """Build the MACA routing library that ``fused_moe/routing.py`` loads."""
+    src = os.path.join(ROOT_DIR, "vllm_metax", "model_executor", "layers", "fused_moe")
+    out_dir = os.path.join(
+        build_lib, "vllm_metax", "model_executor", "layers", "fused_moe"
+    )
     os.makedirs(out_dir, exist_ok=True)
     subprocess.check_call(
         [
@@ -422,8 +424,8 @@ package_data = {
         "py.typed",
         "model_executor/layers/fused_moe/configs/*.json",
         "model_executor/layers/fused_moe/configs/*/*.json",
-        "joy_c550/act_native_tables.npz",
-        "joy_c550/libjoy_routing.so",
+        "model_executor/layers/fused_moe/act_native_tables.npz",
+        "model_executor/layers/fused_moe/libjoy_routing.so",
     ]
 }
 

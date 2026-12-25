@@ -2,21 +2,22 @@
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the JoyTalker project
 
-"""Operator checks for the ``vllm_metax.joy_c550`` hooks shared by JoyTalker."""
+"""Operator checks for the small-batch MoE helpers and the Qwen projection hooks."""
 
 from unittest import mock
 
 import pytest
 import torch
 
-from vllm_metax.joy_c550 import act_exact, jt_scope, proj_pack
+from vllm_metax.model_executor.layers.fused_moe import act_exact, jt_scope
+from vllm_metax.patch.models.qwen import proj_pack
 
 SMALL_ROWS = {1, 2, 3, 4, 6, 8, 9}
 
 
 def test_routing_mode_selection():
     try:
-        from vllm_metax.joy_c550 import routing
+        from vllm_metax.model_executor.layers.fused_moe import routing
     except (ImportError, OSError) as exc:
         # routing.py loads libjoy_routing.so, which only exists after the
         # package has been built and installed.

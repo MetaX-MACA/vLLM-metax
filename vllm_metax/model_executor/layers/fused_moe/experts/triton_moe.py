@@ -592,7 +592,7 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             and intermediate_cache1.dtype == torch.bfloat16
             and intermediate_cache1.is_contiguous()
         ):
-            from vllm_metax.joy_c550.act_exact import fused
+            from vllm_metax.model_executor.layers.fused_moe.act_exact import fused
 
             qintermediate_cache2, a2q_scale = fused(intermediate_cache1.view(-1, N))
         elif (

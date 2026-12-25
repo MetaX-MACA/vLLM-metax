@@ -1,2 +1,2 @@
 recursive-include vllm_metax/model_executor/layers/fused_moe/configs *.json
-recursive-include vllm_metax/joy_c550 *.maca *.npz
+recursive-include vllm_metax/model_executor/layers/fused_moe *.maca *.npz

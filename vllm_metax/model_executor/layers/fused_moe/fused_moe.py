@@ -2059,7 +2059,7 @@ def _prepare_expert_assignment(
         and top_k_num == 8
         and 1 <= num_tokens <= 192
     ):
-        from vllm_metax.joy_c550.routing import assign
+        from vllm_metax.model_executor.layers.fused_moe.routing import assign
 
         packed = assign(topk_ids, num_tokens, config.get("BLOCK_SIZE_M"))
         if packed is not None:
@@ -2397,7 +2397,7 @@ def fused_experts_impl(
         and intermediate_cache1.dtype == torch.bfloat16
         and intermediate_cache1.is_contiguous()
     ):
-        from vllm_metax.joy_c550.act_exact import fused
+        from vllm_metax.model_executor.layers.fused_moe.act_exact import fused
 
         qintermediate_cache2, a2q_scale = fused(intermediate_cache1.view(-1, N))
     else:

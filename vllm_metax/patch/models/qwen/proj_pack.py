@@ -1,13 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # 2026 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
 # SPDX-FileCopyrightText: Copyright contributors to the JoyTalker project
+#
+# -----------------------------------------------------------------------------
+# Note: Merged GDN QKVZ/BA input projection of the Qwen small-batch patches.
+#     This module does not patch upstream symbols: it registers one custom op,
+#     merges two weights per eligible GDN layer and marks that layer.
+#
+# Affected versions: vLLM 0.35.0
+#
+# Remove at: Upstream offers a per-layer fused projection hook, or the Qwen
+#     small-batch patches are removed.
+# -----------------------------------------------------------------------------
 
 """Keep two contiguous logical outputs in one buffer. Merge the matmul only at B=1."""
 
 import torch
 from torch.library import custom_op
 import torch.nn.functional as F
-from .act_exact import prepare
+from vllm_metax.model_executor.layers.fused_moe.act_exact import prepare
 
 
 @custom_op("joyk234::packed_projection", mutates_args=())

@@ -5,20 +5,21 @@
 #
 # -----------------------------------------------------------------------------
 # Note: Small-batch decode path for the TP4 W8A8 Qwen3.5-MoE target model that
-#     vllm_metax.joy_c550 prepares at load time: fused INT8 shared experts,
+#     target_prepare.py prepares at load time: fused INT8 shared experts,
 #     reuse of the shared-expert input quantization by the routed experts, and
-#     a merged GDN QKVZ/BA input projection. Layers that joy_c550 did not mark
-#     keep the upstream behavior. Layers are marked only for the model loaded
-#     from $MODEL_PATH/llm-only; JOY_EXPERIMENT_PREFILL_ALIGN=1 extends the
-#     local routing kernel to block size 32 and up to 192 rows.
+#     a merged GDN QKVZ/BA input projection. Layers that target_prepare.py did
+#     not mark keep the upstream behavior. Layers are marked only for the model
+#     loaded from $MODEL_PATH/llm-only; JOY_EXPERIMENT_PREFILL_ALIGN=1 extends
+#     the local routing kernel to block size 32 and up to 192 rows.
 #
 # Affected versions: vLLM 0.35.0
 #
 # Remove at: Upstream offers shared-expert input reuse and per-layer fused
-#     projection hooks, or vllm_metax.joy_c550 is removed.
+#     projection hooks, or the small-batch MoE helpers under
+#     vllm_metax/model_executor/layers/fused_moe/ are removed.
 # -----------------------------------------------------------------------------
 
-"""Runtime patches that wire ``vllm_metax.joy_c550`` into the vLLM model code."""
+"""Runtime patches that wire the small-batch MoE helpers into the vLLM code."""
 
 import os
 from typing import cast
@@ -40,7 +41,7 @@ from vllm.model_executor.layers.utils import dispatch_unquantized_gemm
 from vllm.model_executor.model_loader import utils as model_loader_utils
 from vllm.utils.multi_stream_utils import execute_in_parallel
 from vllm.utils.torch_utils import _encode_layer_name
-from vllm_metax.joy_c550 import jt_scope
+from vllm_metax.model_executor.layers.fused_moe import jt_scope
 from vllm_metax.patch import patch
 
 
@@ -71,7 +72,7 @@ def _quantize_input(
         and a1.shape[1] == 2048
         and 0 < a1.shape[0] <= 48
     ):
-        from vllm_metax.joy_c550.jt_scope import consume
+        from vllm_metax.model_executor.layers.fused_moe.jt_scope import consume
 
         pair = consume(a1)
         if pair is not None:
@@ -387,7 +388,7 @@ def forward_cuda(
     # /-------------------- MetaX Modification --------------------\
     if qkvz_input is None and hasattr(self, "_joyk234_joint"):
         # One GEMM feeds both projections, so they must read one input.
-        from vllm_metax.joy_c550.proj_pack import packed_pair
+        from vllm_metax.patch.models.qwen.proj_pack import packed_pair
 
         mixed_qkvz, ba = packed_pair(hidden_states, self._joyk234_joint)
     elif self._ba_stream is None:
@@ -502,7 +503,7 @@ def process_weights_after_loading(model, model_config, target_device) -> None:
         os.getenv("MODEL_PATH", "/ufs/models/target"), "llm-only"
     )
     if os.path.normpath(str(model_config.model)) == os.path.normpath(target_path):
-        from vllm_metax.joy_c550 import prepare_target
+        from vllm_metax.patch.models.qwen.target_prepare import prepare_target
 
         prepare_target(model, model_config.dtype)
     # \-------------------- MetaX Modification --------------------/

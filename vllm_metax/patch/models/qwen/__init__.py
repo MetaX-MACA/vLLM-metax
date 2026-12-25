@@ -12,5 +12,7 @@
 #     platform/checkpoint restrictions are resolved.
 # -----------------------------------------------------------------------------
 
+from . import proj_pack  # noqa: F401
 from . import qwen3_5_moe_loading  # noqa: F401
 from . import shared_experts_gdn_projection  # noqa: F401
+from . import target_prepare  # noqa: F401
