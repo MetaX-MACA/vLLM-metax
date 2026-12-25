@@ -74,6 +74,27 @@ def _original(replacement, full_target_name):
     return getattr(replacement, PATCH_MARKER)[full_target_name]
 
 
+def _is_w4a8_runner(runner) -> bool:
+    """Return whether ``runner`` uses W4A8 batched DeepGEMM experts.
+
+    ``_pair_layer`` runs at decoder ``__init__`` time before
+    ``process_weights_after_loading`` builds ``moe_kernel``, so fall back to
+    ``experts_cls`` when ``moe_kernel`` is still ``None``.
+    """
+    quant_method = getattr(runner, "_quant_method", None)
+    if quant_method is None:
+        return False
+    kernel = getattr(quant_method, "moe_kernel", None)
+    if kernel is not None:
+        return isinstance(
+            getattr(kernel, "fused_experts", None), BatchedW4A8DeepGemmExperts
+        )
+    experts_cls = getattr(quant_method, "experts_cls", None)
+    return isinstance(experts_cls, type) and issubclass(
+        experts_cls, BatchedW4A8DeepGemmExperts
+    )
+
+
 @patch(_MOE_RUNNER, "MoERunner.forward")
 def forward(
     self, hidden_states, router_logits, input_ids=None, shared_experts_input=None
@@ -82,8 +103,10 @@ def forward(
     # Pack after the existing fused MHC+RMSNorm for INT4 masked experts.
     kernel = getattr(self._quant_method, "moe_kernel", None)
     if kernel is not None and isinstance(
-        kernel.fused_experts, BatchedW4A8DeepGemmExperts
+        getattr(kernel, "fused_experts", None), BatchedW4A8DeepGemmExperts
     ):
+        if _pending and _pending[-1][0] is self:
+            _pending.pop()
         carrier = torch.ops.vllm.metax_w4a8_source_pack(hidden_states)
         return torch.ops.vllm.metax_packed_moe(
             hidden_states,
@@ -153,10 +176,7 @@ def _pair_layer(layer):
 
     # If this layer uses W4A8, source packing happens in MoERunner.forward
     # to preserve fused MHC+RMSNorm; do not hijack the norm layer.
-    kernel = getattr(runner._quant_method, "moe_kernel", None)
-    if kernel is not None and isinstance(
-        kernel.fused_experts, BatchedW4A8DeepGemmExperts
-    ):
+    if _is_w4a8_runner(runner):
         return
 
     # If MASKED_INT8_MOE is disabled, skip W8A8 norm hooking.
