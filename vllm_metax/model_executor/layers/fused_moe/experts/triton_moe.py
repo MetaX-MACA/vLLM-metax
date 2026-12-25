@@ -580,6 +580,23 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
         # group_size=128, no LoRA requiring the BF16 intermediate).
         if (
             activation == MoEActivation.SILU
+            and self.quant_config.use_int8_w8a8
+            and self.per_act_token_quant
+            and self.block_shape is None
+            and a2_scale is None
+            and lora_context is None
+            and not self.quantization_emulation
+            and N == 256
+            and top_k_num == 8
+            and 1 <= num_tokens <= 4
+            and intermediate_cache1.dtype == torch.bfloat16
+            and intermediate_cache1.is_contiguous()
+        ):
+            from vllm_metax.model_executor.layers.fused_moe.act_exact import fused
+
+            qintermediate_cache2, a2q_scale = fused(intermediate_cache1.view(-1, N))
+        elif (
+            activation == MoEActivation.SILU
             and self.quant_config.use_fp8_w8a8
             and self.block_shape == [128, 128]
             and lora_context is None

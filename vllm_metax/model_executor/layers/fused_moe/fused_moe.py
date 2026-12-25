@@ -2043,6 +2043,28 @@ def _prepare_expert_assignment(
     """Prepare expert assignments for the aligned and low-latency Triton paths."""
     # Same as upstreams _prepare_expert_assignment
 
+    if (
+        use_int8_w8a8
+        and mx_envs.MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE
+        and not (
+            use_int4_w4a8
+            or use_int8_w8a16
+            or use_fp8_w8a8
+            or use_mxfp4_w4a16
+            or use_int4_w4a16
+        )
+        and expert_map is None
+        and block_shape is None
+        and global_num_experts == 256
+        and top_k_num == 8
+        and 1 <= num_tokens <= 192
+    ):
+        from vllm_metax.model_executor.layers.fused_moe.routing import assign
+
+        packed = assign(topk_ids, num_tokens, config.get("BLOCK_SIZE_M"))
+        if packed is not None:
+            return packed
+
     # MCTLASS uses aligned assignments; the naive path is Triton-only.
     naive_block_assignment = (
         expert_map is None
@@ -2363,17 +2385,33 @@ def fused_experts_impl(
         per_out_ch_quant=per_out_ch_quant,
     )
 
-    apply_moe_activation(
-        activation_enum, intermediate_cache2, intermediate_cache1.view(-1, N)
-    )
+    if (
+        activation_enum == MoEActivation.SILU
+        and use_int8_w8a8
+        and a2_scale is None
+        and per_channel_quant
+        and block_shape is None
+        and N == 256
+        and top_k_num == 8
+        and 1 <= M <= 4
+        and intermediate_cache1.dtype == torch.bfloat16
+        and intermediate_cache1.is_contiguous()
+    ):
+        from vllm_metax.model_executor.layers.fused_moe.act_exact import fused
 
-    qintermediate_cache2, a2q_scale = moe_kernel_quantize_input(
-        A=intermediate_cache2,
-        A_scale=a2_scale,
-        quant_dtype=quant_dtype,
-        per_act_token_quant=per_channel_quant,
-        block_shape=block_shape,
-    )
+        qintermediate_cache2, a2q_scale = fused(intermediate_cache1.view(-1, N))
+    else:
+        apply_moe_activation(
+            activation_enum, intermediate_cache2, intermediate_cache1.view(-1, N)
+        )
+
+        qintermediate_cache2, a2q_scale = moe_kernel_quantize_input(
+            A=intermediate_cache2,
+            A_scale=a2_scale,
+            quant_dtype=quant_dtype,
+            per_act_token_quant=per_channel_quant,
+            block_shape=block_shape,
+        )
 
     if staged_configs[0]["BLOCK_SIZE_M"] != staged_configs[1]["BLOCK_SIZE_M"]:
         sorted_token_ids, expert_ids, num_tokens_post_padded = (

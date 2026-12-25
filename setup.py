@@ -263,6 +263,33 @@ class cmake_build_ext(build_ext):
     def run(self):
         # First, run the standard build_ext command to compile the extensions
         super().run()
+        if _is_maca():
+            _build_joy_routing(self.build_lib)
+
+
+def _build_joy_routing(build_lib: str) -> None:
+    """Build the MACA routing library that ``fused_moe/routing.py`` loads."""
+    src = os.path.join(ROOT_DIR, "vllm_metax", "model_executor", "layers", "fused_moe")
+    out_dir = os.path.join(
+        build_lib, "vllm_metax", "model_executor", "layers", "fused_moe"
+    )
+    os.makedirs(out_dir, exist_ok=True)
+    subprocess.check_call(
+        [
+            "mxcc",
+            "-O3",
+            "-shared",
+            "-fPIC",
+            "-offload-arch=xcore1002",
+            "-I/opt/maca/include/mcr",
+            os.path.join(src, "buckets.maca"),
+            os.path.join(src, "align.maca"),
+            "-L/opt/maca/lib",
+            "-lmcruntime",
+            "-o",
+            os.path.join(out_dir, "libjoy_routing.so"),
+        ]
+    )
 
 
 def _is_maca() -> bool:
@@ -397,6 +424,8 @@ package_data = {
         "py.typed",
         "model_executor/layers/fused_moe/configs/*.json",
         "model_executor/layers/fused_moe/configs/*/*.json",
+        "model_executor/layers/fused_moe/act_native_tables.npz",
+        "model_executor/layers/fused_moe/libjoy_routing.so",
     ]
 }
 
