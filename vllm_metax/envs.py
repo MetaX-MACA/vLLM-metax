@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     VLLM_METAX_MOONCAKE_EARLY_READY: bool = True
     VLLM_METAX_MRV2_SYNC_GRAPH_BEFORE_EAGER: bool = True
     VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB: bool = False
+    VLLM_METAX_W8A8_LMHEAD: bool = False
 
 environment_variables: dict[str, Callable[[], Any]] = {
     # ================== Installation Time Env Vars ==================
@@ -137,6 +138,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Use exact in-flight base scores for internal DP routing with one frontend.
     "VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB": lambda: (
         os.environ.get("VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB", "0") == "1"
+    ),
+    # Opt in to per-channel symmetric W8A8 INT8 acceleration for large-vocab
+    # lm_head projections (>= 100k vocab) via mctlass cutlass_scaled_mm.
+    "VLLM_METAX_W8A8_LMHEAD": lambda: (
+        os.environ.get("VLLM_METAX_W8A8_LMHEAD", "0") == "1"
     ),
     # =================== Debug Env Vars ==================
     # if set, use vllm's fused_moe implementation instead of maca's one for debugging and comparison

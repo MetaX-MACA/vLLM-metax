@@ -92,6 +92,15 @@ Only the exact value `1` enables it. KV-cache waiting penalties still apply;
 explicit DP ranks, pooling affinity and streaming-session affinity are unchanged.
 Multiple frontends and disabled configurations retain upstream scoring.
 
+### Optional W8A8 INT8 LM head acceleration
+
+`VLLM_METAX_W8A8_LMHEAD` defaults to `0` (disabled). Set it to `1` before
+starting the service to dynamically quantize large-vocabulary `lm_head`
+projections (`vocab_size >= 100,000`, dimensions divisible by 16) once outside
+CUDA graph capture and execute them with `cutlass_scaled_mm`. Only the exact
+value `1` enables it. On Qwen4-35B-A3B (248,320 vocab, MTP-4) on MXC550, this
+cuts `lm_head` latency by ~2x while preserving full GSM8K accuracy.
+
 ## 7. Multiple processes and nodes
 
 ### 7.1. Share a GPU between processes

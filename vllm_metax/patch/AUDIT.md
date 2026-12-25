@@ -93,6 +93,23 @@ upstream provides equivalent scoring or a supported policy hook.
 stale snapshots, delegation, KV penalties, affinity, ties and completion tracking.
 These component checks do not establish serving throughput or model correctness.
 
+`enhancement/performance/w8a8_lm_head.py` replaces
+`vllm.model_executor.layers.logits_processor.LogitsProcessor._apply_head(self,
+lm_head, hidden_states, embedding_bias)`. **Retain opt-in acceleration:**
+large-vocabulary models (e.g., 248k-vocab Qwen4 with MTP-4) spend significant
+decode time in BF16 `lm_head` projections and no upstream extension point exists
+inside `LogitsProcessor._apply_head`. `performance/__init__.py` activates the
+class-method patch; disabled calls (`VLLM_METAX_W8A8_LMHEAD != "1"`), small
+vocabularies (`< 100,000`), unaligned dimensions, mismatched `head_dtype`, and
+uncached CUDA graph capture calls delegate directly to the captured original.
+When enabled, per-channel symmetric INT8 weights are cached once outside graph
+capture and invalidated on in-place weight version changes, then executed via
+`ops.scaled_int8_quant` and `mctlass_ops.cutlass_scaled_mm`. Remove when
+upstream provides a quantized `lm_head` linear method or hook.
+`tests/patch/test_w8a8_lm_head.py` checks binding, delegation, eligibility
+guards, capture-time safety, cache invalidation, and numerical agreement against
+BF16 `F.linear`.
+
 ## Model patches
 
 Model ownership takes priority over bugfix/enhancement/performance intent.
