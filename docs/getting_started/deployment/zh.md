@@ -94,11 +94,26 @@ rank、pooling 亲和性和流式会话亲和性保持不变。多个 frontend �
 
 ### 7.1. 多进程共享 GPU
 
-需要多个进程共享同一块 GPU 时，在启动服务前启用 `MACA_MPS_MODE`：
+多个进程需要共享同一块 GPU 的硬件队列时，请在各自启动服务的终端中先设置以下变量。
+[运行时 3.8.0 的表 4.2](https://developer.metax-tech.com/api/client/document/preview/%E7%BC%96%E7%A8%8B%E5%8F%82%E8%80%83/%E8%BF%90%E8%A1%8C%E6%97%B6API%E7%BC%96%E7%A8%8B%E6%8C%87%E5%8D%97/MXC500/3.8.0/split_files/%E7%BC%96%E8%AF%91%E5%92%8C%E8%B0%83%E8%AF%95.html#yjwrqerouotc1) 引入了 `MACA_EXT_MPS_MODE`，并将
+`MACA_MPS_MODE` 标记为废弃。更早的运行时请使用 `MACA_MPS_MODE=1`。
 
 ```bash
-export MACA_MPS_MODE=1
+export MACA_EXT_MPS_MODE=1
 ```
+
+使用 Docker 时，在第 2 节的 `docker run` 命令中，将 `-e MACA_EXT_MPS_MODE=1`
+加在镜像名前。通过 [`docker exec`](https://docs.docker.com/reference/cli/docker/container/exec/#env) 新建的进程继承容器创建时的环境，
+不会继承其他终端中执行的 `export`。对于已有容器，可在宿主机执行以下命令，
+为新终端设置该变量。
+
+```bash
+docker exec -it -e MACA_EXT_MPS_MODE=1 vllm_metax_test bash
+```
+
+在启动服务的终端中执行 `printenv MACA_EXT_MPS_MODE`，预期输出为 `1`。
+这只能确认环境变量的值。如果宿主机内核未启用 `CONFIG_DRM_SCHED`，
+即使请求共享模式，驱动仍会使用独占队列。
 
 ### 7.2. 多节点部署
 
