@@ -19,6 +19,10 @@ from vllm.model_executor.layers.fused_moe.config import (
 from vllm.model_executor.layers.fused_moe.experts.lora_experts_mixin import (
     LoRAExpertsMixin,
 )
+from vllm_metax.model_executor.layers.fused_moe.assignment_tuning import (
+    active_tuner,
+    mask_padding,
+)
 from vllm_metax.model_executor.layers.fused_moe.fused_moe import (
     _prepare_expert_assignment,
     _weights_host_resident,
@@ -416,24 +420,51 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
         if staged_configs[0].get("SPLIT_K", 1) > 1:
             intermediate_cache1.zero_()
 
-        sorted_token_ids, expert_ids, num_tokens_post_padded = (
-            _prepare_expert_assignment(
+        tuner = active_tuner.get()
+        layout = None
+        if (
+            tuner is not None
+            and mx_envs.MACA_VLLM_ENABLE_MCTLASS_FUSED_MOE
+            and expert_map is None
+            and not apply_router_weight_on_input
+            and a1q_scale is None
+            and a2_scale is None
+            and not _weights_host_resident(w1, w2)
+        ):
+            layout = tuner.assignment(
+                self,
+                hidden_states,
+                w1,
+                w2,
                 topk_ids,
-                staged_configs[0],
-                num_tokens,
-                top_k_num,
-                num_align_experts,
-                expert_map,
-                use_fp8_w8a8=self.quant_config.use_fp8_w8a8,
-                use_int8_w8a16=self.quant_config.use_int8_w8a16,
-                use_int4_w4a16=self.quant_config.use_int4_w4a16,
-                use_mxfp4_w4a16=self.quant_config.use_mxfp4_w4a16,
-                use_int8_w8a8=self.quant_config.use_int8_w8a8,
-                use_int4_w4a8=getattr(self.quant_config, "use_int4_w4a8", False),
-                block_shape=self.block_shape,
-                weights_host_resident=_weights_host_resident(w1, w2),
+                topk_weights,
+                activation,
+                staged_configs[0]["BLOCK_SIZE_M"],
+                staged_configs[1]["BLOCK_SIZE_M"],
             )
-        )
+        if layout is not None:
+            sorted_token_ids, num_tokens_post_padded = layout
+            topk_ids, topk_weights = mask_padding(topk_ids, topk_weights, E)
+            expert_ids = topk_ids.view(-1)
+        else:
+            sorted_token_ids, expert_ids, num_tokens_post_padded = (
+                _prepare_expert_assignment(
+                    topk_ids,
+                    staged_configs[0],
+                    num_tokens,
+                    top_k_num,
+                    num_align_experts,
+                    expert_map,
+                    use_fp8_w8a8=self.quant_config.use_fp8_w8a8,
+                    use_int8_w8a16=self.quant_config.use_int8_w8a16,
+                    use_int4_w4a16=self.quant_config.use_int4_w4a16,
+                    use_mxfp4_w4a16=self.quant_config.use_mxfp4_w4a16,
+                    use_int8_w8a8=self.quant_config.use_int8_w8a8,
+                    use_int4_w4a8=getattr(self.quant_config, "use_int4_w4a8", False),
+                    block_shape=self.block_shape,
+                    weights_host_resident=_weights_host_resident(w1, w2),
+                )
+            )
 
         # mctlass_fused_moe set `filter_expert` to
         #   True(default): indicate that it MIGHT contain -1 in expert_ids (handle both situations).

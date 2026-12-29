@@ -321,6 +321,16 @@ class MacaPlatformBase(Platform):
                 vllm_config.additional_config,
                 model_config.enforce_eager if model_config is not None else None,
             )
+            if (
+                mx_envs.VLLM_METAX_ENABLE_MOE_ASSIGNMENT_TUNING
+                and parallel_config.worker_cls == "vllm.v1.worker.gpu_worker.Worker"
+                and model_config is not None
+                and not model_config.enforce_eager
+                and model_config.is_moe
+            ):
+                parallel_config.worker_cls = (
+                    "vllm_metax.v1.worker.moe_tuning_worker.MoeTuningWorker"
+                )
 
         # --------------------------------------------------------
         # Note: model_config may be None during testing
