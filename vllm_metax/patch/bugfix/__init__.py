@@ -20,3 +20,4 @@ from . import draft_config_overrides  # noqa: F401
 from . import bytes_to_unicode  # noqa: F401
 from . import routed_experts_fused_weight_fix  # noqa: F401
 from . import fused_moe_lora_expert_bounds  # noqa: F401
+from . import topk_softmax_shift  # noqa: F401
