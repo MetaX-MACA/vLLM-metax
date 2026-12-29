@@ -54,7 +54,7 @@ def apply_qsa_rope(
         )
         return tensor.reshape(shape)
 
-    rotated = rotary_emb.apply_rotary_emb.forward_cuda(
+    rotated = rotary_emb.apply_rotary_emb.forward_native(
         tensor[..., :rotary_dim],
         cos,
         sin,
