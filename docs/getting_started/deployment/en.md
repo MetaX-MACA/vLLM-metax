@@ -92,6 +92,12 @@ Only the exact value `1` enables it. KV-cache waiting penalties still apply;
 explicit DP ranks, pooling affinity and streaming-session affinity are unchanged.
 Multiple frontends and disabled configurations retain upstream scoring.
 
+### Optional MoE decode tuning
+
+Set `VLLM_METAX_ENABLE_MOE_ASSIGNMENT_TUNING=1` before launch to compare grouped assignment with one preallocated block per route. The default is `0`. Use the automatic worker, JIT warmup and `FULL_DECODE_ONLY` on one device with a text-only BF16 SiLU MoE model and the plugin's MCTLASS backend. Quantization, weight offloading, expert parallelism, LoRA and speculative decoding are excluded.
+
+During synthetic warmup, the worker records the order of eligible expert layers during prefill and samples up to eight evenly spaced layers during decode. It skips tuning if the eligible layer sets differ. The worker times both layouts for eligible capture sizes up to 16 tokens with at most one route per expert on average. It requires identical finite sample outputs and a grouped median time greater than 1.02 times the direct median. The worker logs selected and captured sizes at INFO level. Eager execution, prefill and other sizes keep the original assignment. Tuning adds startup time and uses temporary graph memory. Disable the option and restart to restore the default.
+
 ## 7. Multiple processes and nodes
 
 ### 7.1. Share a GPU between processes
