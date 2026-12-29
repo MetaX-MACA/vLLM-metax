@@ -15,6 +15,7 @@ from vllm.model_executor.warmup.jit_warmup_triton_helper import (
 )
 from vllm.platforms import current_platform
 from vllm.triton_utils import HAS_TRITON, tl, triton
+from vllm_metax import envs as mx_envs
 
 
 @lru_cache(maxsize=1)
@@ -599,6 +600,7 @@ def qsa_sparse_paged_attention(
     v_scale: float | None = None,
     *,
     output_gate: torch.Tensor,
+    compress_ratio: int | None = None,
 ) -> torch.Tensor:
     """Run sparse GQA directly over paged BF16 or FP8-e4m3 K/V caches.
 
@@ -660,6 +662,33 @@ def qsa_sparse_paged_attention(
     assert output_gate.is_contiguous()
     output_gate_view = output_gate.view_as(q)
     if not q.shape[0]:
+        return out
+
+    if (
+        not is_fp8
+        and k_scale is None
+        and v_scale is None
+        and mx_envs.VLLM_METAX_QSA_C500_FAST_ATTN
+    ):
+        from .qsa_c500 import qsa_sparse_paged_attention_c500
+
+        qsa_sparse_paged_attention_c500(
+            q,
+            k_cache,
+            v_cache,
+            logical_indices,
+            block_table,
+            token_to_req,
+            use_prefill_config,
+            out,
+            compress_ratio=compress_ratio,
+        )
+        # Preserve the Triton path's BF16 attention-output rounding before
+        # applying the sigmoid output gate in FP32.
+        gated = out.to(torch.float32) * torch.sigmoid(
+            output_gate_view.to(torch.float32)
+        )
+        out.copy_(gated.to(out.dtype))
         return out
 
     group_size = q.shape[1] // k_cache.shape[2]
@@ -766,6 +795,15 @@ def warmup_qsa_sparse_paged_attention(
     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
     # An fp8 cache is allocated as uint8 and viewed as e4m3 at attention time.
     is_fp8 = kv_cache.dtype == torch.uint8
+    if not is_fp8 and mx_envs.VLLM_METAX_QSA_C500_FAST_ATTN:
+        from .qsa_c500 import warmup_qsa_sparse_paged_attention_c500
+
+        return warmup_qsa_sparse_paged_attention_c500(
+            kv_cache,
+            block_table,
+            num_query_heads=num_query_heads,
+            selection_width=selection_width,
+        )
     cache_dtype = torch.float8_e4m3fn if is_fp8 else key_cache.dtype
     num_kv_heads = key_cache.shape[2]
     group_size = num_query_heads // num_kv_heads

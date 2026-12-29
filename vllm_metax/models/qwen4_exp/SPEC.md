@@ -15,7 +15,7 @@
 | Contract | Upstream CUDA | MACA C500 | Local implementation |
 | --- | --- | --- | --- |
 | QSA selection | `nvidia/qsa_indexer.py::QSAIndexer.forward` consumes target metadata and paged selector kernels | Preserve the target metadata and dispatch local Triton selection and block expansion | `metax/qsa_indexer.py::QSAIndexer.forward`, `metax/ops/qsa_indexer.py` |
-| Sparse attention launch | `nvidia/ops/qsa.py` uses NVIDIA architecture tables | Cap MACA N tiles at 16 for shared memory, floor M tiles at 16 for BF16 lowering, and use one pipeline stage | `metax/ops/qsa.py::_select_config`, `qsa_sparse_paged_attention` |
+| Sparse attention launch | `nvidia/ops/qsa.py` uses NVIDIA architecture tables | Dispatch BF16 sparse attention to C500-tuned grouped-token FMA/MMA/FlashAttention-subpage kernels (`VLLM_METAX_QSA_C500_FAST_ATTN=1`, default) with FP32 sigmoid output gating; keep the capped `BLOCK_N<=16`, `BLOCK_M>=16`, `num_stages=1` split-K Triton fallback for FP8 caches or opt-out (`VLLM_METAX_QSA_C500_FAST_ATTN=0`) | `metax/ops/qsa.py`, `metax/ops/qsa_c500.py` |
 | Hyper-connection | `nvidia/hyperconnection.py` can fuse the CuTe-DSL down projection and SiLU | Use separated projection and SiLU, with local CustomOps and corresponding fake implementations | `metax/hyperconnection.py::GatedResidual._down_and_inject`, `metax/ops/hc.py` |
 | Low-latency GEMM | `nvidia/low_latency_gemm.py` can select NVIDIA CuTe-DSL | Disable this dispatch on MACA | `metax/low_latency_gemm.py::_runtime_ok`, `enable_qwen4_exp_low_latency_gemm` |
 

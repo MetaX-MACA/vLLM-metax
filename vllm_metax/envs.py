@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     VLLM_METAX_MOONCAKE_EARLY_READY: bool = True
     VLLM_METAX_MRV2_SYNC_GRAPH_BEFORE_EAGER: bool = True
     VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB: bool = False
+    VLLM_METAX_QSA_C500_FAST_ATTN: bool = True
 
 environment_variables: dict[str, Callable[[], Any]] = {
     # ================== Installation Time Env Vars ==================
@@ -137,6 +138,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Use exact in-flight base scores for internal DP routing with one frontend.
     "VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB": lambda: (
         os.environ.get("VLLM_METAX_SINGLE_CLIENT_INFLIGHT_LB", "0") == "1"
+    ),
+    # Use the MetaX C500-tuned BF16 QSA sparse attention kernels (grouped-token
+    # FMA, reverse-tile MMA, and FlashAttention physical subpages) instead of
+    # the generic Triton split-K kernel.
+    "VLLM_METAX_QSA_C500_FAST_ATTN": lambda: bool(
+        int(os.environ.get("VLLM_METAX_QSA_C500_FAST_ATTN", "1"))
     ),
     # =================== Debug Env Vars ==================
     # if set, use vllm's fused_moe implementation instead of maca's one for debugging and comparison

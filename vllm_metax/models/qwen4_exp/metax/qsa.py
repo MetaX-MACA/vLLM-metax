@@ -285,6 +285,7 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
             k_scale=k_scale,
             v_scale=v_scale,
             output_gate=output_gate[:num_tokens],
+            compress_ratio=layer.indexer.compress_ratio,
         )
         return output
 
