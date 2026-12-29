@@ -494,23 +494,486 @@ def fused_qnorm_rope_kv_int8_insert(
     )
 
 
-def int8_paged_decode_attention(*args: Any, **kwargs: Any) -> torch.Tensor:
-    """Stub: paged INT8 decode attention kernel.
-
-    Decode reads the SWA/compressed cache directly (no dequant-gather), so it
-    needs an INT8 variant of the FlashMLA / FlashInfer paged decode kernel.
-    It does not exist on MetaX yet, so fail loudly instead of returning
-    garbage.
-
-    TODO(metax): implement the ``int8_ds_mla`` (per-32-dim fp32 scales) paged
-    decode kernel and wire it into
-    ``DeepseekV4FlashMLAAttention._forward_decode``.
-    """
-    raise NotImplementedError(
-        "int8_ds_mla decode attention is not implemented on MetaX yet. Use "
-        "--kv-cache-dtype fp8_ds_mla for decode, or implement the INT8 paged "
-        "decode kernel (vllm_metax/models/deepseek_v4_1/kv_cache_int8.py)."
+def _normalize_cache_3d(k_cache: torch.Tensor) -> tuple[torch.Tensor, int, int]:
+    """Accept ``[num_blocks, block_size, 576]`` or ``[num_blocks, block_size, 1, 576]``."""
+    if k_cache.ndim == 4:
+        assert k_cache.shape[2] == 1, f"Expected kv_heads=1, got {tuple(k_cache.shape)}"
+        k3 = k_cache.squeeze(2)
+    elif k_cache.ndim == 3:
+        k3 = k_cache
+    else:
+        raise ValueError(f"Expected 3D or 4D k_cache, got shape {tuple(k_cache.shape)}")
+    assert k3.dtype == torch.int8, f"Expected torch.int8 k_cache, got {k3.dtype}"
+    assert k3.shape[2] == INT8_TOKEN_BYTES, f"Expected 576 bytes/state, got {k3.shape[2]}"
+    assert k3.stride(-1) == 1 and k3.stride(-2) == INT8_TOKEN_BYTES, (
+        f"int8_ds_mla requires contiguous [block_size, 576] pages, got strides {tuple(k3.stride())}"
     )
+    return k3, int(k3.shape[1]), int(k3.stride(0))
+
+
+def _normalize_indices_2d(indices: torch.Tensor, batch_size: int) -> torch.Tensor:
+    if indices.ndim == 3:
+        assert indices.shape[1] == 1, f"Expected sq=1 in decode indices, got {tuple(indices.shape)}"
+        idx2 = indices.squeeze(1)
+    elif indices.ndim == 2:
+        idx2 = indices
+    else:
+        raise ValueError(f"Expected 2D or 3D indices, got shape {tuple(indices.shape)}")
+    assert idx2.shape[0] == batch_size, f"Batch mismatch: q={batch_size} vs indices={idx2.shape[0]}"
+    return idx2.contiguous()
+
+
+def int8_paged_decode_attention_ref(
+    q: torch.Tensor,
+    k_cache: torch.Tensor,
+    indices: torch.Tensor,
+    topk_length: torch.Tensor,
+    *,
+    softmax_scale: float | None = None,
+    attn_sink: torch.Tensor | None = None,
+    extra_k_cache: torch.Tensor | None = None,
+    extra_indices_in_kvcache: torch.Tensor | None = None,
+    extra_topk_length: torch.Tensor | None = None,
+    out: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Exact FP32 PyTorch reference for sparse paged ``int8_ds_mla`` decode attention."""
+    squeeze_out = q.ndim == 3
+    q3 = q.unsqueeze(1) if squeeze_out else q
+    assert q3.ndim == 4 and q3.shape[1] == 1 and q3.shape[3] == INT8_HEAD_DIM
+    bsz, _, num_heads, head_dim = q3.shape
+    scale = float(softmax_scale) if softmax_scale is not None else (head_dim**-0.5)
+
+    k3, blk_sz, blk_stride = _normalize_cache_3d(k_cache)
+    idx2 = _normalize_indices_2d(indices, bsz)
+    assert topk_length.shape == (bsz,)
+
+    has_extra = extra_k_cache is not None
+    if has_extra:
+        assert extra_indices_in_kvcache is not None and extra_topk_length is not None
+        ek3, eblk_sz, eblk_stride = _normalize_cache_3d(extra_k_cache)
+        eidx2 = _normalize_indices_2d(extra_indices_in_kvcache, bsz)
+        assert extra_topk_length.shape == (bsz,)
+    else:
+        ek3, eblk_sz, eblk_stride, eidx2 = None, 0, 0, None
+
+    def _dequant_slots(
+        cache_3d: torch.Tensor, b_sz: int, b_stride: int, slots_1d: torch.Tensor
+    ) -> torch.Tensor:
+        valid = slots_1d[slots_1d >= 0].to(torch.int64)
+        if valid.numel() == 0:
+            return torch.empty((0, INT8_HEAD_DIM), dtype=torch.float32, device=cache_3d.device)
+        storage_rem = cache_3d.untyped_storage().nbytes() - cache_3d.storage_offset()
+        flat = torch.as_strided(
+            cache_3d,
+            (storage_rem,),
+            (1,),
+            cache_3d.storage_offset(),
+        )
+        blocks = valid // b_sz
+        pos = valid % b_sz
+        page_base = blocks * b_stride
+        val_off = (page_base + pos * INT8_VALUE_BYTES)[:, None] + torch.arange(
+            INT8_VALUE_BYTES, device=cache_3d.device, dtype=torch.int64
+        )[None, :]
+        vals = flat[val_off].to(torch.float32)  # [M, 512]
+
+        sc_off = (page_base + b_sz * INT8_VALUE_BYTES + pos * INT8_SCALE_BYTES)[:, None] + torch.arange(
+            INT8_SCALE_BYTES, device=cache_3d.device, dtype=torch.int64
+        )[None, :]
+        scales = flat[sc_off].contiguous().view(torch.float32)  # [M, 16]
+        return vals * scales.repeat_interleave(INT8_QUANT_BLOCK, dim=1)
+
+    res = torch.zeros((bsz, num_heads, head_dim), dtype=torch.float32, device=q3.device)
+    sink_f = attn_sink.float() if attn_sink is not None else None
+
+    for b in range(bsz):
+        parts: list[torch.Tensor] = []
+        n_swa = int(topk_length[b].item())
+        if n_swa > 0:
+            k_swa = _dequant_slots(k3, blk_sz, blk_stride, idx2[b, :n_swa])
+            if k_swa.shape[0] > 0:
+                parts.append(k_swa)
+        if has_extra and ek3 is not None and eidx2 is not None and extra_topk_length is not None:
+            n_ext = int(extra_topk_length[b].item())
+            if n_ext > 0:
+                k_ext = _dequant_slots(ek3, eblk_sz, eblk_stride, eidx2[b, :n_ext])
+                if k_ext.shape[0] > 0:
+                    parts.append(k_ext)
+
+        if not parts:
+            continue
+        k_all = torch.cat(parts, dim=0)  # [K_valid, 512]
+        qb = q3[b, 0].float()  # [H, 512]
+        logits = (qb @ k_all.t()) * scale  # [H, K_valid]
+        if sink_f is not None:
+            sink_col = sink_f[:num_heads].unsqueeze(1)
+            max_l = torch.maximum(logits.amax(dim=-1, keepdim=True), sink_col)
+            exp_k = torch.exp(logits - max_l)
+            exp_s = torch.where(sink_col > -1e30, torch.exp(sink_col - max_l), torch.zeros_like(sink_col))
+            denom = exp_k.sum(dim=-1, keepdim=True) + exp_s
+            probs = torch.where(denom > 0.0, exp_k / denom.clamp_min(1e-38), torch.zeros_like(exp_k))
+        else:
+            probs = torch.softmax(logits, dim=-1)
+        res[b] = probs @ k_all
+
+    res_typed = res.to(q3.dtype)
+    res_4d = res_typed.unsqueeze(1)
+    if out is not None:
+        if out.ndim == 3:
+            out.copy_(res_typed)
+        else:
+            out.copy_(res_4d)
+        return out
+    return res_typed if squeeze_out else res_4d
+
+
+if triton is not None:
+
+    @triton.jit
+    def _int8_paged_decode_split_kernel(
+        q_ptr,
+        q_stride_b,
+        q_stride_h,
+        k_cache_ptr,
+        indices_ptr,
+        indices_stride_b,
+        topk_len_ptr,
+        extra_cache_ptr,
+        extra_indices_ptr,
+        extra_indices_stride_b,
+        extra_topk_len_ptr,
+        attn_sink_ptr,
+        partial_o_ptr,
+        partial_m_ptr,
+        partial_l_ptr,
+        softmax_scale,
+        K_BLOCK_SIZE: tl.constexpr,
+        K_BLOCK_STRIDE: tl.constexpr,
+        EXTRA_BLOCK_SIZE: tl.constexpr,
+        EXTRA_BLOCK_STRIDE: tl.constexpr,
+        NUM_HEADS: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+        NUM_SPLITS: tl.constexpr,
+        HAS_EXTRA: tl.constexpr,
+        HAS_SINK: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
+        QUANT_BLOCK: tl.constexpr,
+        VALUE_BYTES: tl.constexpr,
+        SCALE_BYTES: tl.constexpr,
+    ):
+        """Split-KV FlashMLA online softmax over block-segregated ``int8_ds_mla`` caches.
+
+        One program owns ``(batch, head_block[BLOCK_H], split_id)`` so every ``BLOCK_H`` Q
+        heads share each INT8 KV load & per-32-dim FP32 dequantization via direct 1D loads
+        (zero inner-loop ``tl.reshape`` SMEM round-trips and low VGPR footprint on MACA Wave64).
+        """
+        b_idx = tl.program_id(0).to(tl.int64)
+        h_blk = tl.program_id(1)
+        split_id = tl.program_id(2)
+
+        h_offs = h_blk * BLOCK_H + tl.arange(0, BLOCK_H)
+        h_mask = h_offs < NUM_HEADS
+        d_offs = tl.arange(0, HEAD_DIM)
+        g_for_d = d_offs // QUANT_BLOCK
+
+        # Load Q tile [BLOCK_H, 512] in FP32 once (8*512*4B = 16 KiB / 256 thr = 64 B/thr)
+        q_ptrs = q_ptr + b_idx * q_stride_b + h_offs[:, None].to(tl.int64) * q_stride_h + d_offs[None, :]
+        q_tile = tl.load(q_ptrs, mask=h_mask[:, None], other=0.0).to(tl.float32)
+
+        # Initialize online softmax state; count attn_sink ONLY on split_id == 0 (branchless).
+        m_i = tl.full([BLOCK_H], -1e30, dtype=tl.float32)
+        l_i = tl.zeros([BLOCK_H], dtype=tl.float32)
+        if HAS_SINK:
+            is_s0 = split_id == 0
+            sink_v = tl.load(attn_sink_ptr + h_offs, mask=h_mask & is_s0, other=-1e30).to(tl.float32)
+            has_finite_sink = is_s0 & (sink_v > -1e30)
+            m_i = tl.where(has_finite_sink, sink_v, m_i)
+            l_i = tl.where(has_finite_sink, 1.0, l_i)
+
+        acc = tl.zeros([BLOCK_H, HEAD_DIM], dtype=tl.float32)
+
+        # --- Pass 1: SWA int8_ds_mla cache ---
+        n_swa = tl.load(topk_len_ptr + b_idx)
+        swa_idx_base = indices_ptr + b_idx * indices_stride_b
+        swa_scale_region = K_BLOCK_SIZE * VALUE_BYTES
+
+        for t in range(split_id, n_swa, NUM_SPLITS):
+            slot = tl.load(swa_idx_base + t).to(tl.int64)
+            if slot >= 0:
+                blk = slot // K_BLOCK_SIZE
+                pos = slot % K_BLOCK_SIZE
+                page_ptr = k_cache_ptr + blk * K_BLOCK_STRIDE
+                val_base = page_ptr + pos * VALUE_BYTES
+                sc_base = (page_ptr + swa_scale_region + pos * SCALE_BYTES).to(
+                    tl.pointer_type(tl.float32)
+                )
+                # Direct 1D dequant (zero 2D->1D SMEM reshape in inner loop; 64B scales hit L1)
+                k_i8 = tl.load(val_base + d_offs).to(tl.float32)
+                sc = tl.load(sc_base + g_for_d)
+                k_vec = k_i8 * sc
+
+                score = tl.sum(q_tile * k_vec[None, :], axis=1) * softmax_scale
+                m_new = tl.maximum(m_i, score)
+                alpha = tl.exp(m_i - m_new)
+                p = tl.exp(score - m_new)
+                l_i = l_i * alpha + p
+                acc = acc * alpha[:, None] + p[:, None] * k_vec[None, :]
+                m_i = m_new
+
+        # --- Pass 2: Optional compressed extra int8_ds_mla cache ---
+        if HAS_EXTRA:
+            n_ext = tl.load(extra_topk_len_ptr + b_idx)
+            ext_idx_base = extra_indices_ptr + b_idx * extra_indices_stride_b
+            ext_scale_region = EXTRA_BLOCK_SIZE * VALUE_BYTES
+            for t in range(split_id, n_ext, NUM_SPLITS):
+                slot = tl.load(ext_idx_base + t).to(tl.int64)
+                if slot >= 0:
+                    blk = slot // EXTRA_BLOCK_SIZE
+                    pos = slot % EXTRA_BLOCK_SIZE
+                    page_ptr = extra_cache_ptr + blk * EXTRA_BLOCK_STRIDE
+                    val_base = page_ptr + pos * VALUE_BYTES
+                    sc_base = (page_ptr + ext_scale_region + pos * SCALE_BYTES).to(
+                        tl.pointer_type(tl.float32)
+                    )
+                    k_i8 = tl.load(val_base + d_offs).to(tl.float32)
+                    sc = tl.load(sc_base + g_for_d)
+                    k_vec = k_i8 * sc
+
+                    score = tl.sum(q_tile * k_vec[None, :], axis=1) * softmax_scale
+                    m_new = tl.maximum(m_i, score)
+                    alpha = tl.exp(m_i - m_new)
+                    p = tl.exp(score - m_new)
+                    l_i = l_i * alpha + p
+                    acc = acc * alpha[:, None] + p[:, None] * k_vec[None, :]
+                    m_i = m_new
+
+        if NUM_SPLITS == 1:
+            safe_l = tl.where(l_i > 0.0, l_i, 1.0)
+            out_val = tl.where((l_i > 0.0)[:, None], acc / safe_l[:, None], 0.0)
+            o_ptrs = (
+                partial_o_ptr
+                + b_idx * (NUM_HEADS * HEAD_DIM)
+                + h_offs[:, None].to(tl.int64) * HEAD_DIM
+                + d_offs[None, :]
+            )
+            tl.store(o_ptrs, out_val.to(partial_o_ptr.dtype.element_ty), mask=h_mask[:, None])
+        else:
+            s_idx = (b_idx * NUM_HEADS + h_offs.to(tl.int64)) * NUM_SPLITS + split_id
+            tl.store(partial_m_ptr + s_idx, m_i, mask=h_mask)
+            tl.store(partial_l_ptr + s_idx, l_i, mask=h_mask)
+            po_ptrs = partial_o_ptr + s_idx[:, None] * HEAD_DIM + d_offs[None, :]
+            tl.store(po_ptrs, acc, mask=h_mask[:, None])
+
+    @triton.jit
+    def _int8_paged_decode_combine_kernel(
+        partial_o_ptr,
+        partial_m_ptr,
+        partial_l_ptr,
+        out_ptr,
+        out_stride_b,
+        out_stride_h,
+        NUM_HEADS: tl.constexpr,
+        NUM_SPLITS: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
+    ):
+        b_idx = tl.program_id(0).to(tl.int64)
+        h_idx = tl.program_id(1).to(tl.int64)
+        d_offs = tl.arange(0, HEAD_DIM)
+        base_s = (b_idx * NUM_HEADS + h_idx) * NUM_SPLITS
+
+        m_global = tl.full((), -1e30, dtype=tl.float32)
+        for s in tl.static_range(NUM_SPLITS):
+            l_s = tl.load(partial_l_ptr + base_s + s)
+            m_s = tl.load(partial_m_ptr + base_s + s)
+            m_global = tl.where(l_s > 0.0, tl.maximum(m_global, m_s), m_global)
+
+        l_total = tl.zeros((), dtype=tl.float32)
+        acc = tl.zeros([HEAD_DIM], dtype=tl.float32)
+        for s in tl.static_range(NUM_SPLITS):
+            l_s = tl.load(partial_l_ptr + base_s + s)
+            m_s = tl.load(partial_m_ptr + base_s + s)
+            w = tl.where(l_s > 0.0, tl.exp(m_s - m_global), 0.0)
+            l_total = l_total + l_s * w
+            po = tl.load(partial_o_ptr + (base_s + s) * HEAD_DIM + d_offs)
+            acc = acc + po * w
+
+        safe_l = tl.where(l_total > 0.0, l_total, 1.0)
+        out_vec = tl.where(l_total > 0.0, acc / safe_l, 0.0)
+        tl.store(
+            out_ptr + b_idx * out_stride_b + h_idx * out_stride_h + d_offs,
+            out_vec.to(out_ptr.dtype.element_ty),
+        )
+
+
+def int8_paged_decode_attention(
+    q: torch.Tensor,
+    k_cache: torch.Tensor,
+    indices: torch.Tensor,
+    topk_length: torch.Tensor,
+    *,
+    softmax_scale: float | None = None,
+    attn_sink: torch.Tensor | None = None,
+    extra_k_cache: torch.Tensor | None = None,
+    extra_indices_in_kvcache: torch.Tensor | None = None,
+    extra_topk_length: torch.Tensor | None = None,
+    out: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """MACA Wave64 Triton sparse paged decode attention for ``int8_ds_mla`` KV caches."""
+    if triton is None or not q.is_cuda:
+        return int8_paged_decode_attention_ref(
+            q,
+            k_cache,
+            indices,
+            topk_length,
+            softmax_scale=softmax_scale,
+            attn_sink=attn_sink,
+            extra_k_cache=extra_k_cache,
+            extra_indices_in_kvcache=extra_indices_in_kvcache,
+            extra_topk_length=extra_topk_length,
+            out=out,
+        )
+
+    squeeze_out = q.ndim == 3
+    q3 = q.unsqueeze(1) if squeeze_out else q
+    assert q3.ndim == 4 and q3.shape[1] == 1 and q3.shape[3] == INT8_HEAD_DIM, (
+        f"Expected q shape [B, 1, H, 512] or [B, H, 512], got {tuple(q.shape)}"
+    )
+    bsz, _, num_heads, head_dim = q3.shape
+    scale = float(softmax_scale) if softmax_scale is not None else (head_dim**-0.5)
+
+    q_2d_view = q3[:, 0].contiguous()
+    k3, blk_sz, blk_stride = _normalize_cache_3d(k_cache)
+    idx2 = _normalize_indices_2d(indices, bsz)
+    topk_len_c = topk_length.contiguous()
+
+    has_extra = extra_k_cache is not None
+    if has_extra:
+        assert extra_indices_in_kvcache is not None and extra_topk_length is not None
+        ek3, eblk_sz, eblk_stride = _normalize_cache_3d(extra_k_cache)
+        eidx2 = _normalize_indices_2d(extra_indices_in_kvcache, bsz)
+        etopk_len_c = extra_topk_length.contiguous()
+    else:
+        ek3, eblk_sz, eblk_stride, eidx2, etopk_len_c = k3, blk_sz, blk_stride, idx2, topk_len_c
+
+    has_sink = attn_sink is not None
+    sink_c = attn_sink.contiguous() if has_sink else topk_len_c
+
+    if out is None:
+        out_buf = torch.empty((bsz, num_heads, head_dim), dtype=q3.dtype, device=q3.device)
+        out_ret = out_buf if squeeze_out else out_buf.unsqueeze(1)
+    else:
+        out_ret = out
+        out_buf = out if out.ndim == 3 else out[:, 0]
+
+    if bsz == 0:
+        return out_ret
+
+    block_h = 8
+    h_blocks = (num_heads + block_h - 1) // block_h
+    base_blocks = bsz * h_blocks
+    # Split-KV for small batch so C550's 104 APs stay saturated; 1 split for large batch.
+    if base_blocks >= 96:
+        num_splits = 1
+    elif base_blocks >= 24:
+        num_splits = 4
+    else:
+        num_splits = 8
+
+    if num_splits == 1:
+        need_copy = not out_buf.is_contiguous()
+        target = torch.empty_like(out_buf, memory_format=torch.contiguous_format) if need_copy else out_buf
+        dummy_ml = torch.empty(1, dtype=torch.float32, device=q3.device)
+        _int8_paged_decode_split_kernel[(bsz, h_blocks, 1)](
+            q_2d_view,
+            q_2d_view.stride(0),
+            q_2d_view.stride(1),
+            k3,
+            idx2,
+            idx2.stride(0),
+            topk_len_c,
+            ek3,
+            eidx2,
+            eidx2.stride(0),
+            etopk_len_c,
+            sink_c,
+            target,
+            dummy_ml,
+            dummy_ml,
+            scale,
+            K_BLOCK_SIZE=blk_sz,
+            K_BLOCK_STRIDE=blk_stride,
+            EXTRA_BLOCK_SIZE=eblk_sz,
+            EXTRA_BLOCK_STRIDE=eblk_stride,
+            NUM_HEADS=num_heads,
+            BLOCK_H=block_h,
+            NUM_SPLITS=1,
+            HAS_EXTRA=has_extra,
+            HAS_SINK=has_sink,
+            HEAD_DIM=INT8_HEAD_DIM,
+            QUANT_BLOCK=INT8_QUANT_BLOCK,
+            VALUE_BYTES=INT8_VALUE_BYTES,
+            SCALE_BYTES=INT8_SCALE_BYTES,
+            num_warps=4,
+            num_stages=1,
+        )
+        if need_copy:
+            out_buf.copy_(target)
+        return out_ret
+
+    partial_o = torch.empty((bsz, num_heads, num_splits, head_dim), dtype=torch.float32, device=q3.device)
+    partial_m = torch.empty((bsz, num_heads, num_splits), dtype=torch.float32, device=q3.device)
+    partial_l = torch.empty((bsz, num_heads, num_splits), dtype=torch.float32, device=q3.device)
+
+    _int8_paged_decode_split_kernel[(bsz, h_blocks, num_splits)](
+        q_2d_view,
+        q_2d_view.stride(0),
+        q_2d_view.stride(1),
+        k3,
+        idx2,
+        idx2.stride(0),
+        topk_len_c,
+        ek3,
+        eidx2,
+        eidx2.stride(0),
+        etopk_len_c,
+        sink_c,
+        partial_o,
+        partial_m,
+        partial_l,
+        scale,
+        K_BLOCK_SIZE=blk_sz,
+        K_BLOCK_STRIDE=blk_stride,
+        EXTRA_BLOCK_SIZE=eblk_sz,
+        EXTRA_BLOCK_STRIDE=eblk_stride,
+        NUM_HEADS=num_heads,
+        BLOCK_H=block_h,
+        NUM_SPLITS=num_splits,
+        HAS_EXTRA=has_extra,
+        HAS_SINK=has_sink,
+        HEAD_DIM=INT8_HEAD_DIM,
+        QUANT_BLOCK=INT8_QUANT_BLOCK,
+        VALUE_BYTES=INT8_VALUE_BYTES,
+        SCALE_BYTES=INT8_SCALE_BYTES,
+        num_warps=4,
+        num_stages=1,
+    )
+    need_copy_out = out_buf.stride(-1) != 1
+    out_target = torch.empty_like(out_buf, memory_format=torch.contiguous_format) if need_copy_out else out_buf
+    _int8_paged_decode_combine_kernel[(bsz, num_heads)](
+        partial_o,
+        partial_m,
+        partial_l,
+        out_target,
+        out_target.stride(0),
+        out_target.stride(1),
+        NUM_HEADS=num_heads,
+        NUM_SPLITS=num_splits,
+        HEAD_DIM=INT8_HEAD_DIM,
+        num_warps=4,
+    )
+    if need_copy_out:
+        out_buf.copy_(out_target)
+    return out_ret
 
 
 @triton.jit
@@ -883,7 +1346,11 @@ def _dequantize_and_gather_int8_k_kernel(
             + pos_in_block * scale_dim
         )
 
-        output_row_ptr = out_ptr + batch_idx * out_stride0 + (offset + i) * out_stride1
+        output_row_ptr = (
+            out_ptr
+            + batch_idx.to(tl.int64) * out_stride0
+            + (offset + i).to(tl.int64) * out_stride1
+        )
         for qblock_idx in tl.static_range(n_quant_blocks):
             qblock_start = qblock_idx * quant_block
             offsets = qblock_start + tl.arange(0, quant_block)
@@ -895,7 +1362,7 @@ def _dequantize_and_gather_int8_k_kernel(
             scale_ptr_f32 = token_scale_ptr.to(tl.pointer_type(tl.float32))
             scale = tl.load(scale_ptr_f32 + qblock_idx)
             x_dequant = x_float * scale
-            tl.store(output_row_ptr + offsets, x_dequant.to(tl.bfloat16), mask=mask)
+            tl.store(output_row_ptr + offsets, x_dequant.to(out_ptr.dtype.element_ty), mask=mask)
 
 
 def dequantize_and_gather_k_cache_triton_int8(

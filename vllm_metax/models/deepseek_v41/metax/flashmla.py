@@ -11,6 +11,9 @@ from vllm.forward_context import get_forward_context
 from vllm_metax.models.deepseek_v4.metax.ops.o_proj import (
     compute_fp8_einsum_recipe,
 )
+from vllm_metax.models.deepseek_v41.metax.ops.kv_cache_int8 import (
+    int8_paged_decode_attention,
+)
 from vllm_metax.models.deepseek_v41.metax.ops.o_proj import deep_gemm_fp8_o_proj
 from vllm_metax.models.deepseek_v41.attention import DeepseekV4Attention
 from vllm_metax.models.deepseek_v41.common.ops import (
@@ -254,6 +257,21 @@ class DeepseekV4FlashMLAAttention(DeepseekV4Attention):
         if kv_cache is not None:
             kv_cache = kv_cache.unsqueeze(-2)
 
+        if swa_cache.dtype == torch.int8:
+            int8_paged_decode_attention(
+                q=q,
+                k_cache=swa_cache,
+                indices=swa_indices,
+                topk_length=swa_lens,
+                softmax_scale=self.scale,
+                attn_sink=self.attn_sink,
+                extra_k_cache=kv_cache if not swa_only else None,
+                extra_indices_in_kvcache=topk_indices,
+                extra_topk_length=topk_lens,
+                out=output.unsqueeze(1),
+            )
+            return
+
         # One FlashMLASchedMeta per layer type, shared across all same-type
         # layers within this decode step. The first forward call per type
         # triggers the in-kernel planner (allocating tile_scheduler_metadata
@@ -279,7 +297,7 @@ class DeepseekV4FlashMLAAttention(DeepseekV4Attention):
             head_dim_v=512,
             tile_scheduler_metadata=tile_metadata,
             cache_seqlens=None,
-            is_fp8_kvcache=True,  # NOTE(metax): int8_kvcache is treated as fp8 for the kernel's dequantization path
+            is_fp8_kvcache=True,
             indices=swa_indices,
             topk_length=swa_lens,
             softmax_scale=self.scale,
