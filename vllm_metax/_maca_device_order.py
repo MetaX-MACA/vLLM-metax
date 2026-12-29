@@ -110,6 +110,42 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise DeviceOrderError(message)
 
+    def _get_option_tuples(self, option_string):
+        # Python 3.11 ignores allow_abbrev=False for single-dash prefix matches
+        # (e.g. -dc matching -dcp). Retain only single-character short-option
+        # attachments (e.g. -n2, -r0) while preserving the stdlib tuple shape.
+        return [
+            tup
+            for tup in super()._get_option_tuples(option_string)
+            if len(tup[1]) == 2
+        ]
+
+
+# Valid vLLM non-topology options whose prefixes overlap the unknown-option
+# guard below; keeping them in an allowlist avoids guessing arg arity in
+# argparse while letting both `--flag val` and `--flag=val` pass through.
+_NON_TOPOLOGY_OPTIONS = frozenset(
+    {
+        "--data-parallel-address",
+        "-dpa",
+        "--data-parallel-rpc-port",
+        "-dpp",
+        "--data-parallel-coordinator-startup-timeout-seconds",
+        "--dp-sync-interval",
+        "--dcp-comm-backend",
+        "--dcp-q-replicate",
+        "--no-dcp-q-replicate",
+        "--dcp-kv-cache-interleave-size",
+        "--cp-kv-cache-interleave-size",
+        "--config-format",
+        "--pp-microbatch-min-tokens",
+        "--cpu-offload-gb",
+        "--cpu-offload-params",
+        "--no-cpu-offload-params",
+        "--cpu-distributed-timeout-seconds",
+    }
+)
+
 
 def _find_tool():
     tool = shutil.which("mx-cmi")
@@ -134,7 +170,13 @@ def _parse_args(argv):
     parser.add_argument("--data-parallel-size-local", "-dpl", type=int)
     parser.add_argument("--distributed-executor-backend")
     parser.add_argument("--data-parallel-backend", "-dpb", default="mp")
-    parser.add_argument("--enable-expert-parallel", action="store_true")
+    parser.add_argument("--enable-expert-parallel", "-ep", action="store_true")
+    parser.add_argument(
+        "--disable-expert-parallel",
+        "--no-enable-expert-parallel",
+        action="store_false",
+        dest="enable_expert_parallel",
+    )
     # These select resources/layouts this first adapter does not handle.
     for name, aliases in (
         ("config", []),
@@ -149,7 +191,7 @@ def _parse_args(argv):
         ("enable_elastic_ep", []),
         ("data_parallel_external_lb", ["-dpe"]),
         ("data_parallel_hybrid_lb", ["-dph"]),
-        ("data_parallel_multi_port_external_lb", []),
+        ("data_parallel_multi_port_external_lb", ["-dpm"]),
     ):
         parser.add_argument(
             "--" + name.replace("_", "-"), *aliases, action="store_true"
@@ -163,7 +205,11 @@ def _parse_args(argv):
         normalized.append(token)
     args, unknown = parser.parse_known_args(normalized)
     for token in unknown:
+        if token == "--":
+            break
         option = token.split("=", 1)[0]
+        if option in _NON_TOPOLOGY_OPTIONS:
+            continue
         if option.startswith(
             (
                 "--tensor-parallel",
@@ -425,7 +471,7 @@ def maybe_configure_maca_devices():
     ):
         return
     _attempted_pid = os.getpid()
-    if os.environ.get(_ENABLE, "0") == "0":
+    if os.environ.get(_ENABLE, "0") != "1":
         return
     tool_path = _find_tool()
     if tool_path is None:
