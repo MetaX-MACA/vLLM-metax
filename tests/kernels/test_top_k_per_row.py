@@ -82,20 +82,7 @@ def test_top_k_per_row_decode_large_vocab_size(device):
     _run_top_k_per_row_decode_test(device, [250001, 299891], 2, False, 2048, 300000)
 
 
-@pytest.mark.parametrize(
-    "op_name",
-    [
-        pytest.param(
-            "persistent_topk",
-            marks=pytest.mark.xfail(
-                raises=AssertionError,
-                strict=True,
-                reason="MACA persistent Top-K returns incorrect indices for mixed lengths",
-            ),
-        ),
-        "cooperative_topk",
-    ],
-)
+@pytest.mark.parametrize("op_name", ["persistent_topk", "cooperative_topk"])
 @pytest.mark.parametrize("top_k", [512, 1024, 2048])
 def test_workspace_topk_padded_stride(device, op_name, top_k):
     MacaPlatform.import_kernels()

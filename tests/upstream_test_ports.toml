@@ -398,10 +398,13 @@ blob = "3937f86d8df335d12e0056d903e96508861856f0"
 status = "partial"
 implementation = [
   "csrc/libtorch_stable/sampler.cu",
+  "csrc/libtorch_stable/topk.cu",
+  "csrc/libtorch_stable/persistent_topk.cuh",
+  "csrc/libtorch_stable/topk_histogram_4096.cuh",
   "vllm_metax/model_executor/layers/indexer_topk.py",
   "vllm_metax/registry/custom_ops/layers/sparse_attn_indexer/bf16.py",
 ]
-notes = "Ports native prefill/decode, both length layouts, 300K vocabulary and MACA cooperative fallback with padded stride. Mixed-length persistent Top-K returns incorrect indices on C500 and has strict expected-failure regressions."
+notes = "Ports native prefill/decode, both length layouts, 300K vocabulary, mixed-length persistent Top-K, and MACA cooperative fallback with padded stride."
 
 [files."tests/models/qwen4_exp/test_ple.py"]
 blob = "b4382ebd15b236142e5942457967fb1d5d979efb"

@@ -137,7 +137,18 @@ __device__ __noinline__ void histogram_2048_topk(
     int32_t seq_len) {
   extern __shared__ int decode_smem[];
   const int tx = threadIdx.x;
-  const int lane = tx & 31;
+#if defined(USE_MACA) || defined(USE_ROCM)
+  constexpr int kWaveLanes = 64;
+  using WaveMaskT = uint64_t;
+  constexpr WaveMaskT kFullWaveMask = 0xffffffffffffffffULL;
+  auto wave_popc = [](WaveMaskT m) { return __popcll(m); };
+#else
+  constexpr int kWaveLanes = 32;
+  using WaveMaskT = uint32_t;
+  constexpr WaveMaskT kFullWaveMask = 0xffffffffu;
+  auto wave_popc = [](WaveMaskT m) { return __popc(m); };
+#endif
+  const int lane = tx & (kWaveLanes - 1);
 
   // ---- Layout constants ----
   constexpr int SBASE = 8192 - 8;           // 8184
@@ -240,32 +251,36 @@ __device__ __noinline__ void histogram_2048_topk(
         const int elem_idx = base_idx + sub;
         uint32_t bin = 0;
         if (vec_valid) bin = reg_bins[item++];
-        const bool is_above = vec_valid && (bin > uthr);
-        const bool is_equal = vec_valid && (bin == uthr);
+        const bool elem_valid = vec_valid && (elem_idx < seq_len);
+        const bool is_above = elem_valid && (bin > uthr);
+        const bool is_equal = elem_valid && (bin == uthr);
+        const WaveMaskT lane_lt_mask =
+            (lane == 0) ? WaveMaskT{0}
+                        : ((WaveMaskT{1} << lane) - WaveMaskT{1});
 
-        const uint32_t above_mask = __ballot_sync(0xffffffff, is_above);
+        const WaveMaskT above_mask = __ballot_sync(kFullWaveMask, is_above);
         if (above_mask) {
-          const int above_count = __popc(above_mask);
-          const int above_rank = __popc(above_mask & ((1u << lane) - 1));
-          int above_base;
+          const int above_count = wave_popc(above_mask);
+          const int above_rank = wave_popc(above_mask & lane_lt_mask);
+          int above_base = 0;
           if (lane == 0) {
             above_base = atomicAdd(&decode_smem[sOUT_abs], above_count);
           }
-          above_base = __shfl_sync(0xffffffff, above_base, 0);
+          above_base = __shfl_sync(kFullWaveMask, above_base, 0);
           if (is_above) {
             output_indices[above_base + above_rank] = elem_idx;
           }
         }
 
-        const uint32_t equal_mask = __ballot_sync(0xffffffff, is_equal);
+        const WaveMaskT equal_mask = __ballot_sync(kFullWaveMask, is_equal);
         if (equal_mask) {
-          const int equal_count = __popc(equal_mask);
-          const int equal_rank = __popc(equal_mask & ((1u << lane) - 1));
-          int equal_base;
+          const int equal_count = wave_popc(equal_mask);
+          const int equal_rank = wave_popc(equal_mask & lane_lt_mask);
+          int equal_base = 0;
           if (lane == 0) {
             equal_base = atomicAdd(&decode_smem[sBUF0_abs], equal_count);
           }
-          equal_base = __shfl_sync(0xffffffff, equal_base, 0);
+          equal_base = __shfl_sync(kFullWaveMask, equal_base, 0);
           if (is_equal && __builtin_expect(equal_base + equal_rank < DBUF, 1)) {
             bufs[0][equal_base + equal_rank] = elem_idx;
           }
@@ -276,7 +291,10 @@ __device__ __noinline__ void histogram_2048_topk(
   __syncthreads();
 
   int remaining_k = TopK - decode_smem[SBASE + sOUT];
-  if (remaining_k <= 0) return;
+  if (remaining_k <= 0) {
+    __syncthreads();
+    return;
+  }
 
   // If all buffered elements fit, output them all (common for short seqs)
   const int raw_buf0 = decode_smem[SBASE + sBUF0];
@@ -767,12 +785,21 @@ __device__ void radix_topk(const float* __restrict__ row_input,
   for (uint32_t i = tx; i < actual_chunk_size; i += kThreadsPerBlock) {
     if (shared_ordered[i] > ordered_pivot) my_gt_count++;
   }
+#if defined(USE_MACA) || defined(USE_ROCM)
+  for (int offset = 32; offset > 0; offset /= 2) {
+    my_gt_count += __shfl_down_sync(0xffffffffffffffffULL, my_gt_count, offset);
+  }
+  if (tx % 64 == 0 && my_gt_count > 0) {
+    atomicAdd(&suffix_sum[0], my_gt_count);
+  }
+#else
   for (int offset = 16; offset > 0; offset /= 2) {
     my_gt_count += __shfl_down_sync(0xffffffff, my_gt_count, offset);
   }
   if (tx % 32 == 0 && my_gt_count > 0) {
     atomicAdd(&suffix_sum[0], my_gt_count);
   }
+#endif
   __syncthreads();
   const uint32_t local_gt_count = suffix_sum[0];
 

@@ -17,7 +17,21 @@ constexpr uint32_t RADIX = 256;
 constexpr uint32_t kMaxTies = 1024;
 static_assert(kMaxTies <= kBlockSize,
               "tie_handle requires kMaxTies <= kBlockSize");
+#if defined(USE_MACA) || defined(__MACA_ARCH__) || defined(USE_ROCM)
+constexpr uint32_t kWarpSize = 64;
+using WarpMaskT = uint64_t;
+constexpr WarpMaskT kFullWarpMask = 0xFFFFFFFFFFFFFFFFULL;
+__device__ __forceinline__ uint32_t warp_popc(WarpMaskT m) {
+  return static_cast<uint32_t>(__popcll(m));
+}
+#else
 constexpr uint32_t kWarpSize = 32;
+using WarpMaskT = uint32_t;
+constexpr WarpMaskT kFullWarpMask = 0xFFFFFFFFu;
+__device__ __forceinline__ uint32_t warp_popc(WarpMaskT m) {
+  return static_cast<uint32_t>(__popc(m));
+}
+#endif
 constexpr uint32_t kNumWarps = kBlockSize / kWarpSize;
 
 // Register path
@@ -67,8 +81,8 @@ __device__ __forceinline__ uint32_t extract_coarse_bin_N(float x) {
 __device__ __forceinline__ uint32_t warp_inclusive_sum(uint32_t lane,
                                                        uint32_t v) {
 #pragma unroll
-  for (uint32_t o = 1; o < 32; o *= 2) {
-    uint32_t n = __shfl_up_sync(0xFFFFFFFF, v, o);
+  for (uint32_t o = 1; o < kWarpSize; o *= 2) {
+    uint32_t n = __shfl_up_sync(kFullWarpMask, v, o);
     if (lane >= o) v += n;
   }
   return v;
@@ -82,7 +96,7 @@ __device__ __forceinline__ uint32_t warp_inclusive_sum(uint32_t lane,
 __device__ __forceinline__ uint32_t warp_reduce_sum_full(uint32_t v) {
 #pragma unroll
   for (uint32_t mask = kWarpSize >> 1; mask > 0; mask >>= 1) {
-    v += __shfl_xor_sync(0xFFFFFFFF, v, mask);
+    v += __shfl_xor_sync(kFullWarpMask, v, mask);
   }
   return v;
 }
@@ -394,7 +408,7 @@ __device__ void histogram_4096_topk(const float* __restrict__ scores,
   __syncthreads();
 
   // Step 3: Inter-warp prefix across warp sums.
-  const auto tmp = smem->warp_sum[lane_id];
+  const auto tmp = (lane_id < kNumWarps) ? smem->warp_sum[lane_id] : 0u;
   uint32_t prefix = warp_reduce_sum_full(
       lane_id < warp_id ? tmp : 0);  // sum of all prior warps
   prefix +=
@@ -463,49 +477,36 @@ __device__ void histogram_4096_topk(const float* __restrict__ scores,
   };
 
   if (num_ties <= kWarpSize) {
-    // <=32 ties - Use warp ballot
-    // All-to-all comparison in one __ballot_sync. 32 ties x 32 warps = 1024
-    // comparisons in one instruction per warp. O(1) work.
     const auto lane_id = tx % kWarpSize;
     const auto warp_id = tx / kWarpSize;
-    if (lane_id >= num_ties || warp_id >= num_ties) return;
-    const uint32_t mask = (1ull << num_ties) - 1u;
-    const auto tie = smem->tie_buffer[lane_id];  // each lane holds one tie
-    const auto target =
-        smem->tie_buffer[warp_id];  // each warp evaluates one candidate
-    const bool pred =
-        is_greater(tie, target);  // compare all ties against target
-    const auto rank = static_cast<uint32_t>(
-        __popc(__ballot_sync(mask, pred)));  // count how many are greater
-    if (lane_id == 0 && rank < topk_remain) {
-      output[num_above + rank] = target.idx;  // place at correct position
+    if (lane_id >= num_ties) return;
+    const WarpMaskT mask = (num_ties == kWarpSize)
+                               ? kFullWarpMask
+                               : ((WarpMaskT{1} << num_ties) - 1);
+    const auto tie = smem->tie_buffer[lane_id];
+    for (uint32_t target_id = warp_id; target_id < num_ties;
+         target_id += kNumWarps) {
+      const auto target = smem->tie_buffer[target_id];
+      const bool pred = is_greater(tie, target);
+      const auto rank = warp_popc(__ballot_sync(mask, pred));
+      if (lane_id == 0 && rank < topk_remain) {
+        output[num_above + rank] = target.idx;
+      }
     }
-  } else if (num_ties <=
-             kWarpSize *
-                 2) {  // TODO (roberto): try to refactor this with <=32 case
-    //  Same idea but each thread handles 2 tie elements
+  } else if (num_ties <= kWarpSize * 2) {
     const auto lane_id = tx % kWarpSize;
     const auto warp_id = tx / kWarpSize;
     const auto lane1 = lane_id + kWarpSize;
-    const auto warp1 = warp_id + kWarpSize;
     const auto invalid = Tie{0xFFFFFFFF, -__FLT_MAX__};
     const auto tie0 = smem->tie_buffer[lane_id];
     const auto tie1 = lane1 < num_ties ? smem->tie_buffer[lane1] : invalid;
-    if (warp_id < num_ties) {
-      const auto target = smem->tie_buffer[warp_id];
+    for (uint32_t target_id = warp_id; target_id < num_ties;
+         target_id += kNumWarps) {
+      const auto target = smem->tie_buffer[target_id];
       const auto r0 =
-          __popc(__ballot_sync(0xFFFFFFFF, is_greater(tie0, target)));
+          warp_popc(__ballot_sync(kFullWarpMask, is_greater(tie0, target)));
       const auto r1 =
-          __popc(__ballot_sync(0xFFFFFFFF, is_greater(tie1, target)));
-      if (lane_id == 0 && r0 + r1 < topk_remain)
-        output[num_above + r0 + r1] = target.idx;
-    }
-    if (warp1 < num_ties) {
-      const auto target = smem->tie_buffer[warp1];
-      const auto r0 =
-          __popc(__ballot_sync(0xFFFFFFFF, is_greater(tie0, target)));
-      const auto r1 =
-          __popc(__ballot_sync(0xFFFFFFFF, is_greater(tie1, target)));
+          warp_popc(__ballot_sync(kFullWarpMask, is_greater(tie1, target)));
       if (lane_id == 0 && r0 + r1 < topk_remain)
         output[num_above + r0 + r1] = target.idx;
     }
