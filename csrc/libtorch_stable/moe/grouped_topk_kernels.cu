@@ -41,6 +41,16 @@ namespace moe {
 
 constexpr unsigned FULL_WARP_MASK = 0xffffffff;
 static constexpr int WARP_SIZE = 32;
+#if defined(USE_MACA) || defined(__MACA_ARCH__) || defined(USE_ROCM)
+__device__ __forceinline__ uint32_t subwarp32_ballot(bool pred) {
+  return static_cast<uint32_t>(__ballot_sync(0xffffffffffffffffULL, pred) >>
+                               (threadIdx.x & 32));
+}
+#else
+__device__ __forceinline__ uint32_t subwarp32_ballot(bool pred) {
+  return __ballot_sync(0xffffffffu, pred);
+}
+#endif
 static constexpr int NumNemotronExperts = 512;
 static constexpr int NumKimiK2Experts = 384;
 static constexpr int NumDeepseekExperts = 256;
@@ -303,7 +313,7 @@ class WarpSelect : public WarpSort<capacity, greater, T, idxT, is_stable> {
       do_add = is_better_than<greater>(val, k_th_);
     }
 
-    uint32_t mask = __ballot_sync(FULL_WARP_MASK, do_add);
+    uint32_t mask = subwarp32_ballot(do_add);
     if (mask == 0) {
       return;
     }
@@ -485,7 +495,7 @@ __device__ void topk_with_k2(T* output, T const* input, BiasT const* bias,
   bool equal_to_max1 =
       (static_cast<float>(max1) == static_cast<float>(largest));
 
-  int count_max1 = __popc(__ballot_sync(FULL_WARP_MASK, equal_to_max1));
+  int count_max1 = __popc(subwarp32_ballot(equal_to_max1));
 
   if (count_max1 == 1) {
     largest = (static_cast<float>(largest) == static_cast<float>(max1))
@@ -921,7 +931,7 @@ __device__ __forceinline__ void write_outputs(
   bool const finite_selection =
       lane < topk && lane_selection_score != InvalidScore;
   lane_unbiased = finite_selection ? lane_unbiased : 0.0F;
-  unsigned const finite_mask = __ballot_sync(FullWarpMask, finite_selection);
+  unsigned const finite_mask = subwarp32_ballot(finite_selection);
   float const sum = cg::reduce(warp, lane_unbiased, cg::plus<float>{});
 
   if (lane < topk) {
