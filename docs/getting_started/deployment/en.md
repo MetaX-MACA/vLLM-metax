@@ -96,11 +96,29 @@ Multiple frontends and disabled configurations retain upstream scoring.
 
 ### 7.1. Share a GPU between processes
 
-To share a GPU between multiple processes, enable `MACA_MPS_MODE` before starting the service:
+To share hardware queues across processes on the same GPU, set the following
+variable in each shell before starting the service. [Runtime 3.8.0, Table 4.2](https://developer.metax-tech.com/api/client/document/preview/%E7%BC%96%E7%A8%8B%E5%8F%82%E8%80%83/%E8%BF%90%E8%A1%8C%E6%97%B6API%E7%BC%96%E7%A8%8B%E6%8C%87%E5%8D%97/MXC500/3.8.0/split_files/%E7%BC%96%E8%AF%91%E5%92%8C%E8%B0%83%E8%AF%95.html#yjwrqerouotc1)
+introduced `MACA_EXT_MPS_MODE` and deprecated `MACA_MPS_MODE`. For earlier
+runtimes, use `MACA_MPS_MODE=1`.
 
 ```bash
-export MACA_MPS_MODE=1
+export MACA_EXT_MPS_MODE=1
 ```
+
+With Docker, add `-e MACA_EXT_MPS_MODE=1` before the image name in the
+`docker run` command in section 2. A new [`docker exec`](https://docs.docker.com/reference/cli/docker/container/exec/#env) process
+inherits the container's initial environment. An export in another shell
+does not carry over. To set the variable for a new shell in an existing
+container, run the following command on the host.
+
+```bash
+docker exec -it -e MACA_EXT_MPS_MODE=1 vllm_metax_test bash
+```
+
+Run `printenv MACA_EXT_MPS_MODE` in the launch shell to check that it prints
+`1`. This checks the environment only. If the host kernel lacks
+`CONFIG_DRM_SCHED`, the driver uses exclusive queues even when shared mode
+is requested.
 
 ### 7.2. Multiple nodes
 
