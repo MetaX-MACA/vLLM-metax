@@ -59,3 +59,33 @@ def test_mixed_top_k_top_p(batch_size: int):
     expected = logits.masked_fill(ranks[None, :] >= limit[:, None], -torch.inf)
     actual = sampler.apply_top_k_top_p(logits, k, p)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("tail", [-24.0, -28.55])
+def test_top_p_near_underflow(tail: float):
+    # The estimated shift is about 86.1 or 103.3. Small exponentials can
+    # vanish even when the largest term still contributes to the sum.
+    logits = torch.full((65, 8193), -torch.inf, device="cuda")
+    logits[:, :5] = torch.tensor([0.0, -0.75, -1.5, -2.25, tail], device="cuda")
+    p = torch.full((65,), 0.95, device="cuda")
+    expected = logits.clone()
+    expected[:, 4] = -torch.inf
+    actual = sampler.apply_top_k_top_p(logits, None, p)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("minimum", [-2.0, -1.1])
+@pytest.mark.parametrize("cross_tile", [False, True])
+def test_top_p_tied_minimum(minimum: float, cross_tile: bool):
+    # At p=0.85 the maximum and exactly three of four tied minima are needed.
+    logits = torch.full((65, 8193), -torch.inf, device="cuda")
+    logits[:, 0] = 0.0
+    logits[:, 1:4] = minimum
+    logits[:, -1 if cross_tile else 4] = minimum
+    p = torch.full((65,), 0.85, device="cuda")
+    actual = sampler.apply_top_k_top_p(logits.clone(), None, p)
+    # Equal-probability candidates are interchangeable.
+    assert torch.all(actual[:, 0] == 0)
+    assert torch.all((actual == minimum).sum(dim=1) == 3)
+    assert torch.all(actual.isneginf().sum(dim=1) == logits.shape[1] - 4)
+    assert torch.all(actual.isneginf() | (actual == logits))

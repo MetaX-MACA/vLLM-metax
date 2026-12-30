@@ -594,9 +594,9 @@ def _topk_topp_kernel(
                     probs_blk = tl.where(mask_n, probs_blk, 0.0)
                     sum_exp_logits += tl.sum(probs_blk)
 
-                # The estimated shift can underflow every exponential or
-                # overflow a later tile. Preserve normal rows exactly.
-                if not (sum_exp_logits > 0.0 and sum_exp_logits < float("inf")):
+                # Near underflow, smaller terms can flush to zero while the
+                # denominator is still positive. Leave FP32 exponent headroom.
+                if not (sum_exp_logits >= 1.0e-30 and sum_exp_logits < float("inf")):
                     max_sample = tl.where(max_logit == -float("inf"), 0.0, max_logit)
                     sum_exp_logits = 0.0
                     for i in range(0, NUM_TILES):
@@ -625,6 +625,7 @@ def _topk_topp_kernel(
                 num_outliers = tl.zeros((), dtype=tl.uint32)
 
                 # Second pass: Calculate softmax and gather outliers
+                num_min = tl.zeros((), dtype=tl.uint32)
                 for i in range(0, NUM_TILES):
                     offs_n = i * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
                     mask_n = offs_n < VOCAB_SIZE
@@ -632,6 +633,7 @@ def _topk_topp_kernel(
                     probs_blk = tl.load(
                         LOGITS_ROW + offs_n, mask=mask_n, other=-float("inf")
                     )
+                    num_min += tl.sum((probs_blk == min_logit) & mask_n)
                     probs_blk = tl.exp(probs_blk - max_sample)
                     probs_blk = probs_blk / sum_exp_logits
 
@@ -647,9 +649,10 @@ def _topk_topp_kernel(
                 # Compacted probabilities may be read by different warps.
                 tl.debug_barrier()
                 max_range = tl.exp(max_logit - max_sample) / sum_exp_logits
-                min_range = tl.exp(min_logit - max_sample) / sum_exp_logits
-                # A strict cutoff at the minimum cannot retain every finite token.
-                min_range = tl.where(p > 1.0 - min_range, 0.0, min_range)
+                min_prob = tl.exp(min_logit - max_sample) / sum_exp_logits
+                # A strict cutoff at the minimum drops the entire tied group.
+                needs_min = p > 1.0 - num_min * min_prob
+                min_range = tl.where(needs_min, 0.0, min_prob)
 
                 p_pivot = 1.0
                 num_iters = 0
@@ -789,6 +792,8 @@ def _topk_topp_kernel(
                             found_pivot = 1
 
                 duplicate_logit = tl.log(min_larger_prob * sum_exp_logits) + max_sample
+                # The exp/log round trip can perturb a tied minimum.
+                duplicate_logit = tl.where(needs_min, min_logit, duplicate_logit)
                 num_duplicate_logit = num_min_larger
                 num_keep = num_duplicate_logit - tl.cast(
                     (p_pivots_sum - p) / min_larger_prob, tl.uint32
